@@ -8806,8 +8806,14 @@ const Aircraft = (() => {
     g("acConsumo").value = ac?.consumo_lh ?? "";
     g("acUnidadeComb").value = ac?.unidade_combustivel || "L";
     const fmtQtd = (v) => Number(v || 0).toLocaleString('pt-BR', { maximumFractionDigits: 0 });
-    const fmtPreco = (v) => Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    g("acTanqueQtd").value = ac ? fmtQtd(ac.tanque_qtd) : "";
+    const fmtPreco = (v) => {
+      /* até 4 casas decimais (mínimo 2): 9,85 · 9,8525 */
+      const n = Number(v || 0);
+      const partes = n.toFixed(4).split(".");
+      let frac = partes[1].replace(/0+$/, "");
+      if (frac.length < 2) frac = n.toFixed(2).split(".")[1];
+      return partes[0].replace(/\B(?=(\d{3})+(?!\d))/g, ".") + "," + frac;
+    };
     g("acTanquePreco").value = ac ? fmtPreco(ac.tanque_preco) : "";
     window.__tanquePrecoOriginal = ac ? ac.tanque_preco : null;
     window.__tanquePrecoFormatado = g("acTanquePreco").value;
@@ -11822,6 +11828,16 @@ const Agenda = (() => {
         _wrapAbast.hidden = !abasteceu;
         _wrapAbast.style.display = abasteceu ? "" : "none";
     }
+    const _wrapManual = g("rvCombTotalManualWrap");
+    if (_wrapManual) {
+        _wrapManual.hidden = !abasteceu;
+        _wrapManual.style.display = abasteceu ? "flex" : "none";
+    }
+    const _chkManual = g("rvCombTotalManual");
+    if (!abasteceu && _chkManual && _chkManual.checked) {
+        _chkManual.checked = false;
+        _aplicarTotalManual(false);
+    }
     // Bloqueia/desbloqueia os inputs (redundância de segurança)
     ["rvCombLitros", "rvCombValor", "rvCombLitrosUnidade"].forEach(id => {
       const el = g(id);
@@ -11857,6 +11873,49 @@ const Agenda = (() => {
     }
     const n = parseFloat(s);
     return isNaN(n) ? 0 : n;
+  }
+
+  /* Preço unitário: até 4 casas decimais (mínimo 2). Ex.: 6,12 · 6,125 · 6,1250 */
+  function _fmtPrecoBR(v) {
+    const n = Number(v) || 0;
+    const partes = n.toFixed(4).split(".");
+    let frac = partes[1].replace(/0+$/, "");
+    if (frac.length < 2) frac = n.toFixed(2).split(".")[1];
+    return partes[0].replace(/\B(?=(\d{3})+(?!\d))/g, ".") + "," + frac;
+  }
+
+  /* Liga/desliga a edição manual do total do abastecimento */
+  function _aplicarTotalManual(ligado) {
+    const inp = document.getElementById("rvCombTotal");
+    const chk = document.getElementById("rvCombTotalManual");
+    if (inp) {
+      inp.readOnly = !ligado;
+      inp.style.background = ligado ? "" : "var(--nav-active-bg)";
+      if (ligado) { inp.focus(); try { inp.select(); } catch(e) {} }
+    }
+    if (chk && chk.checked !== !!ligado) chk.checked = !!ligado;
+    calcularValorCombGasto();
+  }
+
+  /* Alterna o total manual pedindo confirmação */
+  function _toggleTotalManual() {
+    const chk = document.getElementById("rvCombTotalManual");
+    if (!chk) return;
+    if (chk.checked) {
+      const ok = confirm(
+        "⚠️ Editar o total do abastecimento manualmente\n\n" +
+        "O total é calculado por quantidade × preço por litro. Se você editar manualmente, " +
+        "esse valor passa a ser usado no preço médio do tanque e no custo do voo.\n\n" +
+        "Antes de continuar, confira:\n" +
+        "• a quantidade abastecida;\n" +
+        "• o preço por litro (até 4 casas decimais).\n\n" +
+        "Pequenas diferenças de arredondamento podem gerar erros no custo. Deseja editar o valor manualmente?"
+      );
+      if (!ok) { chk.checked = false; _aplicarTotalManual(false); return; }
+      _aplicarTotalManual(true);
+    } else {
+      _aplicarTotalManual(false);
+    }
   }
 
   /* Helper: formata número como moeda BR (ex: 5 → "5,00", 10.4 → "10,40", 1500 → "1.500,00") */
@@ -11916,7 +11975,9 @@ const Agenda = (() => {
       const unidAbast = g("rvCombLitrosUnidade")?.value || "L";
       abastLitros = unidAbast === "LB" ? (qtdAbast / LB_POR_KG) / DENSIDADE_JETA1 : qtdAbast;
       abastPreco = _parseBR(g("rvCombValor")?.value);
-      abastTotal = abastLitros * abastPreco;
+      const _chkMan = g("rvCombTotalManual");
+      const _manual = !!(_chkMan && _chkMan.checked);
+      abastTotal = _manual ? _parseBR(g("rvCombTotal")?.value) : (abastLitros * abastPreco);
     }
 
     /* ==== 3. Preço médio APÓS abastecimento ==== */
@@ -11946,7 +12007,7 @@ const Agenda = (() => {
       const tL = isLB ? vL + " L" : "<b>" + vL + " L</b>";
       const tLB = isLB ? "<b>" + vLB + " LB</b>" : vLB + " LB";
       const ord = isLB ? (tLB + " - " + tL) : (tL + " - " + tLB);
-      elAntes.innerHTML = ord + " | " + fmtBR(tanquePreco) + "/L";
+      elAntes.innerHTML = ord + " | " + _fmtPrecoBR(tanquePreco) + "/L";
     }
     const elAntesTot = g("rvTanqueAntesTotal");
     if (elAntesTot) elAntesTot.textContent = 'Total: ' + fmtBR(tanqueLitros * tanquePreco);
@@ -11977,23 +12038,24 @@ const Agenda = (() => {
         const tL2 = isLB2 ? dL + " L" : "<b>" + dL + " L</b>";
         const tLB2 = isLB2 ? "<b>" + dLB + " LB</b>" : dLB + " LB";
         const ord2 = isLB2 ? (tLB2 + " - " + tL2) : (tL2 + " - " + tLB2);
-        elDecol.innerHTML = ord2 + " | " + fmtBR(precoMedio) + "/L";
+        elDecol.innerHTML = ord2 + " | " + _fmtPrecoBR(precoMedio) + "/L";
         elDecolTot.textContent = 'Total: ' + fmtBR(_totalValorCalc);
       } else {
         elDecolWrap.style.display = "none";
       }
     }
 
-    /* Total do abastecimento */
+    /* Total do abastecimento (respeita edição manual) */
     const elAbastTot = g("rvCombTotal");
-    if (elAbastTot) elAbastTot.value = abasteceu ? fmtBR(abastTotal) : "";
+    const _manualTot = !!(g("rvCombTotalManual") && g("rvCombTotalManual").checked);
+    if (elAbastTot && !_manualTot) elAbastTot.value = abasteceu ? fmtBR(abastTotal) : "";
 
     /* ==== 6. Resultado final ==== */
     el.textContent = fmtBR(valorGasto);
     const det = g("rvCombGastoDetalhe");
     if (det) {
       if (gastoLitros && precoMedio) {
-        let info = Fmt.dec(gastoLitros, 1) + " L × " + fmtBR(precoMedio) + "/L";
+        let info = Fmt.dec(gastoLitros, 1) + " L × " + _fmtPrecoBR(precoMedio) + "/L";
         if (abasteceu && abastLitros > 0) {
           info += " · Preço médio c/ abastecimento";
         }
@@ -12208,7 +12270,7 @@ const Agenda = (() => {
     }
 
     g("rvAbasteceu").value = String(rv.combustivel?.abasteceu ?? false);
-    g("rvCombValor").value = rv.combustivel?.valor_litro ? _fmtNumBR(rv.combustivel.valor_litro) : "";
+    g("rvCombValor").value = rv.combustivel?.valor_litro ? _fmtPrecoBR(rv.combustivel.valor_litro) : "";
 
     const aeroRev0 = Aircraft.get().find(a => a.tail === ev.aeronave_tail);
     const unidGastoSalva = aeroRev0?.tanque_unidade || aeroRev0?.unidade_combustivel || rv.combustivel?.unidade_gasto || "L";
@@ -12219,6 +12281,21 @@ const Agenda = (() => {
 
     const litrosAbast = Number(rv.combustivel?.litros_abastecidos) || 0;
     g("rvCombLitros").value = litrosAbast > 0 ? _fmtQtdBR(+litrosParaUnidade(litrosAbast, unidAbastSalva).toFixed(1)) : "";
+
+    /* Total manual salvo: restaura o checkbox e o valor digitado */
+    (function() {
+      const chkM = g("rvCombTotalManual");
+      const inpM = g("rvCombTotal");
+      const manualSalvo = rv.combustivel?.total_abastecimento_manual === true;
+      if (chkM) chkM.checked = manualSalvo;
+      if (inpM) {
+        inpM.readOnly = !manualSalvo;
+        inpM.style.background = manualSalvo ? "" : "var(--nav-active-bg)";
+        if (manualSalvo && Number(rv.combustivel?.total_abastecimento)) {
+          inpM.value = _fmtNumBR(rv.combustivel.total_abastecimento);
+        }
+      }
+    })();
 
     g("rvObs").value = rv.observacoes || "";
     
@@ -12305,6 +12382,19 @@ const Agenda = (() => {
       abastSel.addEventListener("change", () => {
         atualizarEstadoAbast();
         calcularValorCombGasto();
+      });
+    }
+
+    const chkTotalManual = g("rvCombTotalManual");
+    if (chkTotalManual && !chkTotalManual.dataset.boundManual) {
+      chkTotalManual.dataset.boundManual = "1";
+      chkTotalManual.addEventListener("change", () => _toggleTotalManual());
+    }
+    const inpTotalManual = g("rvCombTotal");
+    if (inpTotalManual && !inpTotalManual.dataset.boundManual) {
+      inpTotalManual.dataset.boundManual = "1";
+      inpTotalManual.addEventListener("input", () => {
+        if (g("rvCombTotalManual") && g("rvCombTotalManual").checked) calcularValorCombGasto();
       });
     }
 
@@ -12510,6 +12600,7 @@ const Agenda = (() => {
     const abastUnidade = g("rvCombLitrosUnidade")?.value || "L";
     const abastLitros = abastUnidade === "LB" ? (abastRaw / LB_POR_KG) / DENSIDADE_JETA1 : abastRaw;
     const valorLitroAbast = abasteceu ? _parseBR(g("rvCombValor").value) : 0;
+    const totalManualAbast = !!(abasteceu && g("rvCombTotalManual") && g("rvCombTotalManual").checked);
 
     /* ==== Busca aeronave ==== */
     const aeroIdx = Aircraft.get().findIndex(a => a.tail === ev.aeronave_tail);
@@ -12557,7 +12648,9 @@ const Agenda = (() => {
     }
 
     /* ==== Cálculos ==== */
-    const valorAbast = abastLitros * valorLitroAbast;
+    const valorAbast = totalManualAbast
+      ? _parseBR(g("rvCombTotal").value)
+      : (abastLitros * valorLitroAbast);
     const _totalLitrosCalc = tanqueAntesLitros + abastLitros;
     const _totalValorCalc = (tanqueAntesLitros * tanqueAntesPreco) + valorAbast;
     const precoMedio = _totalLitrosCalc > 0 ? (_totalValorCalc / _totalLitrosCalc) : tanqueAntesPreco;
@@ -12583,7 +12676,8 @@ const Agenda = (() => {
     if (abasteceu && abastLitros > 0) {
       Aircraft.addHistoricoTanque(aero, {
         tipo: "abastecimento", qtd: +convSaida(abastLitros).toFixed(1),
-        preco: valorLitroAbast, unidade: unidAero,
+        /* com total manual, o preço efetivo é o total ÷ litros */
+        preco: (totalManualAbast && abastLitros > 0) ? +(valorAbast / abastLitros).toFixed(4) : valorLitroAbast, unidade: unidAero,
         ev_id: ev.id, trecho_idx: revisandoIdx,
         obs: (ev.trechos[revisandoIdx].origem + "→" + ev.trechos[revisandoIdx].destino)
       });
@@ -12618,6 +12712,7 @@ const Agenda = (() => {
         litros_abastecidos: +abastLitros.toFixed(2),
         valor_litro: valorLitroAbast,
         total_abastecimento: +valorAbast.toFixed(2),
+        total_abastecimento_manual: totalManualAbast,
         /* Extras pra auditoria */
         tanque_antes_qtd: +convSaida(tanqueAntesLitros).toFixed(2),
         tanque_antes_preco: +tanqueAntesPreco.toFixed(4),
@@ -28755,9 +28850,13 @@ Router.init();
               </select>
             </div>
           </label>
-          <label class="field"><span>Valor pago (R$/L)</span><input id="rvCombValor" type="text" inputmode="decimal" placeholder="0,00" class="mobile-input-compact"></label>
+          <label class="field"><span>Valor pago (R$/L)</span><input id="rvCombValor" type="text" inputmode="decimal" placeholder="0,0000" class="mobile-input-compact"></label>
           <label class="field" id="rvCombTotalWrap"><span>Total do abastecimento</span><input id="rvCombTotal" type="text" readonly style="background:var(--nav-active-bg)" class="mobile-input-compact"></label>
         </div>
+        <label id="rvCombTotalManualWrap" hidden style="display:flex;align-items:flex-start;gap:8px;margin:-4px 0 14px;font-size:11px;line-height:1.4;color:var(--muted);cursor:pointer">
+          <input type="checkbox" id="rvCombTotalManual" style="margin-top:2px;cursor:pointer">
+          <span>Corrigir o <b>total</b> manualmente <span style="opacity:.85">(quando o valor da nota não bate com quantidade × preço)</span></span>
+        </label>
 
         <div id="rvTanqueCard" style="margin-bottom:14px;background:var(--bg);padding:12px;border-radius:10px;display:flex;flex-direction:column;gap:8px;">
           <table style="width:100%;border-collapse:collapse;font-size:13px;">
