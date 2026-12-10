@@ -3404,6 +3404,11 @@ body.is-booting .app {
         display: none !important;
     }
 
+    /* 1.1 Mas se o total estiver em modo manual, o campo precisa aparecer */
+    #revisaoModal #rvCombTotalWrap.rv-manual {
+        display: block !important;
+    }
+
     /* 2. Forçar o input do Combustível Gasto a ser igual aos outros */
     #revisaoModal #rvCombGasto {
         font-size: 13px !important;
@@ -11884,38 +11889,97 @@ const Agenda = (() => {
     return partes[0].replace(/\B(?=(\d{3})+(?!\d))/g, ".") + "," + frac;
   }
 
+  /* Popup de confirmação próprio (não depende do confirm() do navegador/webview) */
+  function _popupConfirmar(titulo, texto, onOk, onCancel) {
+    let el = document.getElementById("rvPopupConfirm");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "rvPopupConfirm";
+      el.style.cssText = "display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:100000;align-items:center;justify-content:center;padding:20px;";
+      el.innerHTML =
+        '<div style="background:#fff;border-radius:16px;padding:20px;max-width:430px;width:100%;box-shadow:0 20px 50px rgba(0,0,0,.3);box-sizing:border-box">'
+        + '<div id="rvPopupConfirmTitulo" style="font-size:17px;font-weight:800;color:#1a1a1a;margin-bottom:8px"></div>'
+        + '<div id="rvPopupConfirmTexto" style="font-size:13px;line-height:1.55;color:#475569;white-space:pre-line;margin-bottom:18px"></div>'
+        + '<div style="display:flex;gap:10px;justify-content:flex-end">'
+        + '<button type="button" id="rvPopupConfirmNao" style="border:1px solid #cbd5e1;background:#fff;color:#334155;border-radius:10px;padding:10px 16px;font-weight:700;font-size:13px;cursor:pointer">Cancelar</button>'
+        + '<button type="button" id="rvPopupConfirmSim" style="border:none;background:var(--accent,#2563eb);color:#fff;border-radius:10px;padding:10px 16px;font-weight:700;font-size:13px;cursor:pointer">Continuar</button>'
+        + '</div></div>';
+      document.body.appendChild(el);
+      el.addEventListener("click", (e) => {
+        if (e.target !== el) return;
+        el.style.display = "none";
+        if (typeof el._onCancel === "function") el._onCancel();
+      });
+      el.querySelector("#rvPopupConfirmNao").addEventListener("click", () => {
+        el.style.display = "none";
+        if (typeof el._onCancel === "function") el._onCancel();
+      });
+      el.querySelector("#rvPopupConfirmSim").addEventListener("click", () => {
+        el.style.display = "none";
+        if (typeof el._onOk === "function") el._onOk();
+      });
+    }
+    el._onOk = onOk;
+    el._onCancel = onCancel;
+    el.querySelector("#rvPopupConfirmTitulo").textContent = titulo;
+    el.querySelector("#rvPopupConfirmTexto").textContent = texto;
+    el.style.display = "flex";
+  }
+
   /* Liga/desliga a edição manual do total do abastecimento */
-  function _aplicarTotalManual(ligado) {
+  function _aplicarTotalManual(ligado, semRecalculo) {
     const inp = document.getElementById("rvCombTotal");
     const chk = document.getElementById("rvCombTotalManual");
+    const wrap = document.getElementById("rvCombTotalWrap");
+    const hint = document.getElementById("rvCombTotalLockHint");
     if (inp) {
       inp.readOnly = !ligado;
       inp.style.background = ligado ? "" : "var(--nav-active-bg)";
-      if (ligado) { inp.focus(); try { inp.select(); } catch(e) {} }
+      inp.style.cursor = ligado ? "text" : "pointer";
+      inp.title = ligado ? "Total editado manualmente" : "Toque para corrigir o total manualmente";
+      if (ligado && !semRecalculo) {
+        /* entra no modo manual já com o número limpo (sem "R$") e selecionado */
+        const atual = _parseBR(inp.value);
+        if (atual > 0) inp.value = _fmtNumBR(atual);
+        inp.focus();
+        try { inp.select(); } catch(e) {}
+      }
     }
+    if (wrap) wrap.classList.toggle("rv-manual", !!ligado);
+    if (hint) hint.style.display = ligado ? "none" : "inline";
     if (chk && chk.checked !== !!ligado) chk.checked = !!ligado;
-    calcularValorCombGasto();
+    if (!semRecalculo) calcularValorCombGasto();
+  }
+
+  /* Pedido de edição manual (clique no campo travado ou no "✏️ corrigir") */
+  function _pedirTotalManual() {
+    const chk = document.getElementById("rvCombTotalManual");
+    if (!chk) return;
+    if (chk.checked) {
+      const inp = document.getElementById("rvCombTotal");
+      if (inp) { inp.focus(); try { inp.select(); } catch(e) {} }
+      return;
+    }
+    chk.checked = true;
+    _toggleTotalManual();
   }
 
   /* Alterna o total manual pedindo confirmação */
   function _toggleTotalManual() {
     const chk = document.getElementById("rvCombTotalManual");
     if (!chk) return;
-    if (chk.checked) {
-      const ok = confirm(
-        "⚠️ Editar o total do abastecimento manualmente\n\n" +
-        "O total é calculado por quantidade × preço por litro. Se você editar manualmente, " +
-        "esse valor passa a ser usado no preço médio do tanque e no custo do voo.\n\n" +
-        "Antes de continuar, confira:\n" +
-        "• a quantidade abastecida;\n" +
-        "• o preço por litro (até 4 casas decimais).\n\n" +
-        "Pequenas diferenças de arredondamento podem gerar erros no custo. Deseja editar o valor manualmente?"
-      );
-      if (!ok) { chk.checked = false; _aplicarTotalManual(false); return; }
-      _aplicarTotalManual(true);
-    } else {
-      _aplicarTotalManual(false);
-    }
+    if (!chk.checked) { _aplicarTotalManual(false); return; }
+    _popupConfirmar(
+      "⚠️ Editar o total manualmente",
+      "O total é calculado por quantidade × preço por litro.\n\n"
+      + "Ao editar manualmente, esse valor passa a ser usado no preço médio do tanque e no custo do voo.\n\n"
+      + "Antes de continuar, confira:\n"
+      + "• a quantidade abastecida;\n"
+      + "• o preço por litro (até 4 casas decimais).\n\n"
+      + "Pequenas diferenças de arredondamento podem gerar erros no custo.",
+      () => _aplicarTotalManual(true),
+      () => { chk.checked = false; _aplicarTotalManual(false); }
+    );
   }
 
   /* Helper: formata número como moeda BR (ex: 5 → "5,00", 10.4 → "10,40", 1500 → "1.500,00") */
@@ -11977,7 +12041,9 @@ const Agenda = (() => {
       abastPreco = _parseBR(g("rvCombValor")?.value);
       const _chkMan = g("rvCombTotalManual");
       const _manual = !!(_chkMan && _chkMan.checked);
-      abastTotal = _manual ? _parseBR(g("rvCombTotal")?.value) : (abastLitros * abastPreco);
+      const _manualVal = _manual ? _parseBR(g("rvCombTotal")?.value) : 0;
+      /* total manual inválido/zerado cai no cálculo por quantidade × preço */
+      abastTotal = (_manual && _manualVal > 0) ? _manualVal : (abastLitros * abastPreco);
     }
 
     /* ==== 3. Preço médio APÓS abastecimento ==== */
@@ -12288,13 +12354,10 @@ const Agenda = (() => {
       const inpM = g("rvCombTotal");
       const manualSalvo = rv.combustivel?.total_abastecimento_manual === true;
       if (chkM) chkM.checked = manualSalvo;
-      if (inpM) {
-        inpM.readOnly = !manualSalvo;
-        inpM.style.background = manualSalvo ? "" : "var(--nav-active-bg)";
-        if (manualSalvo && Number(rv.combustivel?.total_abastecimento)) {
-          inpM.value = _fmtNumBR(rv.combustivel.total_abastecimento);
-        }
+      if (inpM && manualSalvo && Number(rv.combustivel?.total_abastecimento)) {
+        inpM.value = _fmtNumBR(rv.combustivel.total_abastecimento);
       }
+      _aplicarTotalManual(manualSalvo, true);
     })();
 
     g("rvObs").value = rv.observacoes || "";
@@ -12396,6 +12459,22 @@ const Agenda = (() => {
       inpTotalManual.addEventListener("input", () => {
         if (g("rvCombTotalManual") && g("rvCombTotalManual").checked) calcularValorCombGasto();
       });
+      /* Campo travado: clicar/tocar pede a edição manual em vez de não fazer nada */
+      inpTotalManual.addEventListener("click", () => {
+        if (inpTotalManual.readOnly) _pedirTotalManual();
+      });
+      /* Ao sair do campo: normaliza o número digitado */
+      inpTotalManual.addEventListener("blur", () => {
+        if (inpTotalManual.readOnly) return;
+        const v = _parseBR(inpTotalManual.value);
+        if (v > 0) inpTotalManual.value = _fmtNumBR(v);
+        calcularValorCombGasto();
+      });
+    }
+    const hintTotalManual = g("rvCombTotalLockHint");
+    if (hintTotalManual && !hintTotalManual.dataset.boundManual) {
+      hintTotalManual.dataset.boundManual = "1";
+      hintTotalManual.addEventListener("click", (e) => { e.preventDefault(); _pedirTotalManual(); });
     }
 
     ["rvCombGasto", "rvCombLitros", "rvCombValor"].forEach(id => {
@@ -12407,7 +12486,7 @@ const Agenda = (() => {
         if (id === "rvCombValor") {
           el.addEventListener("blur", () => {
             const v = _parseBR(el.value);
-            if (v > 0) el.value = _fmtNumBR(v);
+            if (v > 0) el.value = _fmtPrecoBR(v);
           });
         }
         if (id === "rvCombLitros" || id === "rvCombGasto") {
@@ -28851,7 +28930,7 @@ Router.init();
             </div>
           </label>
           <label class="field"><span>Valor pago (R$/L)</span><input id="rvCombValor" type="text" inputmode="decimal" placeholder="0,0000" class="mobile-input-compact"></label>
-          <label class="field" id="rvCombTotalWrap"><span>Total do abastecimento</span><input id="rvCombTotal" type="text" readonly style="background:var(--nav-active-bg)" class="mobile-input-compact"></label>
+          <label class="field" id="rvCombTotalWrap"><span>Total do abastecimento <a href="javascript:void(0)" id="rvCombTotalLockHint" style="font-weight:700;color:#2563eb;text-decoration:none;white-space:nowrap">✏️ corrigir</a></span><input id="rvCombTotal" type="text" inputmode="decimal" readonly style="background:var(--nav-active-bg);cursor:pointer" class="mobile-input-compact"></label>
         </div>
         <label id="rvCombTotalManualWrap" hidden style="display:flex;align-items:flex-start;gap:8px;margin:-4px 0 14px;font-size:11px;line-height:1.4;color:var(--muted);cursor:pointer">
           <input type="checkbox" id="rvCombTotalManual" style="margin-top:2px;cursor:pointer">
@@ -33766,7 +33845,7 @@ document.addEventListener("DOMContentLoaded", function() {
         let valor = input.value.replace(/\./g, "").replace(",", ".").trim();
         let num = parseFloat(valor);
         if (isNaN(num)) { input.value = ""; return; }
-        input.value = num.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        input.value = num.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
     }
 
     // Aplica nos campos de quantidade
