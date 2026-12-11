@@ -5159,8 +5159,9 @@ body.is-booting .app {
   <div class="formgrid">
     <label class="field"><span>Velocidade de cruzeiro (kt)</span><input id="acVelocidade" type="number" min="50" step="1" placeholder="350"></label>
     <label class="field"><span>Overhead solo+subida+descida (min)</span><input id="acOverhead" type="number" min="0" step="1" placeholder="30"></label>
+<label class="field" title="Horas lançadas no sistema — soma dos voos revisados no ano atual"><span>Horas no ano <span style="font-weight:400;opacity:.6;cursor:help">ⓘ</span></span><input id="acHours" type="text" placeholder="0" readonly></label>
+<label class="field" title="Horas que NÃO foram lançadas no sistema (ex.: voos antes de começar a usar o app). Entram somadas às horas lançadas nos painéis."><span>Ajuste Manual <span style="font-weight:400;opacity:.6;cursor:help">ⓘ</span></span><input id="acHorasAjuste" type="text" inputmode="decimal" placeholder="0"></label>
     <label class="field"><span>Horas de voo (histórico da aeronave)</span><input id="acTotalHours" type="number" step="0.1" placeholder="Ex: 2500"></label>
-<label class="field"><span>Horas no ano</span><input id="acHours" type="text" placeholder="0" readonly></label>
       </div>
 </div>
 
@@ -8610,6 +8611,7 @@ const Aircraft = (() => {
     }
     /* === Horas voadas (dos voos executados) === */
     let horasTxt = "0 h";
+        let horasTitulo = "";
         const anoAtualDash = new Date().getFullYear().toString();
         const eventosDash = (typeof Agenda !== "undefined" && Agenda.getEventos) ? Agenda.getEventos() : [];
         let minAnoDash = 0;
@@ -8625,10 +8627,23 @@ const Aircraft = (() => {
             });
         });
 
-        if (minAnoDash > 0) {
-            const h = Math.floor(minAnoDash / 60);
-            const m = Math.round(minAnoDash % 60);
-            horasTxt = (m > 0) ? (h + "h " + String(m).padStart(2,"0") + "min") : (h + " h");
+        {
+            /* Soma o ajuste manual (horas não lançadas) do ano */
+            const ajAnoDash = Number((a.horas_ajuste_manual || {})[anoAtualDash]) || 0;
+            const minTotalDash = minAnoDash + Math.round(ajAnoDash * 60);
+            if (minTotalDash > 0) {
+                const h = Math.floor(minTotalDash / 60);
+                const m = Math.round(minTotalDash % 60);
+                horasTxt = (m > 0) ? (h + "h " + String(m).padStart(2,"0") + "min") : (h + " h");
+            }
+            if (ajAnoDash > 0) {
+                const _hLanc = Math.floor(minAnoDash / 60);
+                const _mLanc = Math.round(minAnoDash % 60);
+                const _txtLanc = (_mLanc > 0) ? (_hLanc + "h " + String(_mLanc).padStart(2,"0") + "min") : (_hLanc + " h");
+                horasTitulo = " title=\"" + _txtLanc + " lançadas no sistema + " + ajAnoDash.toLocaleString("pt-BR") + " h de ajuste manual\"";
+            } else {
+                horasTitulo = " title=\"Horas lançadas no sistema\"";
+            }
         }
 
     /* === Preço médio do combustível === */
@@ -8663,7 +8678,7 @@ const Aircraft = (() => {
             const m = Math.round(minutosTotal % 60);
             totalTxt = (m > 0) ? (h + "h " + String(m).padStart(2,"0") + "min") : (h + " h");
           }
-          return '<dl class="aircraft-card__info" style="grid-template-columns:1fr 1fr"><div><dt>Horas no ano</dt><dd>'+esc(horasTxt)+'</dd></div>'
+          return '<dl class="aircraft-card__info" style="grid-template-columns:1fr 1fr"><div><dt>Horas no ano</dt><dd'+horasTitulo+'>'+esc(horasTxt)+'</dd></div>'
             + '<div><dt>Horas totais</dt><dd>'+esc(totalTxt)+'</dd></div></dl>';
         })()
       + '<dl class="aircraft-card__info" style="grid-template-columns:1fr;margin-top:8px"><div><dt>Posição atual</dt><dd style="'+posCls+'" title="'+posTitle+'">'+esc(posStr)+'</dd></div></dl>'
@@ -8799,7 +8814,16 @@ const Aircraft = (() => {
         elHours.readOnly = true;
         elHours.style.opacity = "0.7";
         elHours.style.cursor = "not-allowed";
-        elHours.title = "Calculado automaticamente (voos revisados no ano atual)";
+        elHours.title = "Horas lançadas no sistema (voos revisados no ano atual)";
+    }
+
+    /* Ajuste manual: horas que não foram lançadas no sistema, por ano */
+    const elAjuste = g("acHorasAjuste");
+    if (elAjuste) {
+        const anoAj = String(new Date().getFullYear());
+        const vAj = Number((ac?.horas_ajuste_manual || {})[anoAj]) || 0;
+        elAjuste.value = vAj > 0 ? String(vAj).replace(".", ",") : "";
+        elAjuste.title = "Horas que NÃO foram lançadas no sistema (ano " + anoAj + ")";
     }
     
     // Calcula as horas no ano atual baseado nos voos revisados
@@ -8874,6 +8898,15 @@ const Aircraft = (() => {
             return isNaN(num) ? "0 h" : num + " h";
         })(),
         total_hours: Number(g("acTotalHours").value) || 0,
+        horas_ajuste_manual: (function() {
+            const base = Object.assign({}, list[i].horas_ajuste_manual || {});
+            const ano = String(new Date().getFullYear());
+            let s = String((g("acHorasAjuste")?.value) || "").trim();
+            if (s.includes(",")) s = s.replace(/\./g, "").replace(",", ".");
+            const v = parseFloat(s);
+            base[ano] = isNaN(v) || v < 0 ? 0 : +v.toFixed(2);
+            return base;
+        })(),
 
         status: g("acStatus").value,
         color: g("acColor").value || list[i].color || "#3b82f6",
@@ -8915,6 +8948,13 @@ const Aircraft = (() => {
             return isNaN(num) ? "0 h" : num + " h";
         })(),
         total_hours: Number(g("acTotalHours").value) || 0,
+        horas_ajuste_manual: (function() {
+            let s = String((g("acHorasAjuste")?.value) || "").trim();
+            if (s.includes(",")) s = s.replace(/\./g, "").replace(",", ".");
+            const v = parseFloat(s);
+            const ano = String(new Date().getFullYear());
+            return { [ano]: (isNaN(v) || v < 0 ? 0 : +v.toFixed(2)) };
+        })(),
 
         status: g("acStatus").value, image: img||"", color: g("acColor").value || proximaCor(),
         velocidade_kt: Number(g("acVelocidade").value) || 350,
@@ -31062,12 +31102,13 @@ document.addEventListener("DOMContentLoaded", function() {
 <!-- BLOCO CORROMPIDO REMOVIDO -->
 
 <script>
-window.calcularHorasAnoAeronave = function(tail) {
-    if (!tail) return "0 h";
-    const anoAtual = new Date().getFullYear().toString();
+/* Minutos voados lançados no sistema (voos revisados) para a aeronave no ano */
+window.minutosLancadosAno = function(tail, anoStr) {
+    if (!tail) return 0;
+    const ano = String(anoStr || new Date().getFullYear());
     const tailAlvo = String(tail || "").trim().toUpperCase();
     let minAno = 0;
-    
+
     let eventos = [];
     try {
         const raw = localStorage.getItem("dv.agenda.v1");
@@ -31083,7 +31124,7 @@ window.calcularHorasAnoAeronave = function(tail) {
         (ev.trechos || []).forEach(tr => {
             if (!tr.revisao || tr.revisao.status !== "concluido") return;
             const dataStr = String(tr.data || "").trim();
-            if (!dataStr.startsWith(anoAtual)) return;
+            if (!dataStr.startsWith(ano)) return;
             const tv = tr.revisao.tempo_voo || tr.duracao || "00:00";
             const partes = tv.split(":").map(Number);
             const h = partes[0] || 0;
@@ -31092,10 +31133,47 @@ window.calcularHorasAnoAeronave = function(tail) {
         });
     });
 
-    if (minAno <= 0) return "0 h";
-    const hAno = Math.floor(minAno / 60);
-    const mAno = Math.round(minAno % 60);
-    return (mAno > 0) ? (hAno + "h " + String(mAno).padStart(2, "0") + "min") : (hAno + " h");
+    return minAno;
+};
+
+/* Ajuste manual (horas não lançadas) da aeronave no ano */
+window.horasAjusteAno = function(aeronave, anoStr) {
+    const ano = String(anoStr || new Date().getFullYear());
+    let a = aeronave;
+    if (typeof a === "string") {
+        a = (typeof Aircraft !== "undefined" && Aircraft.get) ? Aircraft.get().find(x => String(x.tail).toUpperCase() === a.toUpperCase()) : null;
+    }
+    return Number((a?.horas_ajuste_manual || {})[ano]) || 0;
+};
+
+/* Formata minutos -> "12h 05min" / "12 h" */
+window._fmtMinutosHoras = function(min) {
+    const total = Math.round(Number(min) || 0);
+    if (total <= 0) return "0 h";
+    const h = Math.floor(total / 60);
+    const m = total % 60;
+    return (m > 0) ? (h + "h " + String(m).padStart(2, "0") + "min") : (h + " h");
+};
+
+/* Total do ano = horas lançadas no sistema + ajuste manual */
+window.horasAnoTotalAeronave = function(aeronave, anoStr) {
+    const ano = String(anoStr || new Date().getFullYear());
+    const tail = (typeof aeronave === "string") ? aeronave : (aeronave?.tail || "");
+    const minLancadas = window.minutosLancadosAno(tail, ano);
+    const aj = window.horasAjusteAno(aeronave, ano);
+    const minAjuste = Math.round(aj * 60);
+    return {
+        ano,
+        minLancadas,
+        horasAjuste: aj,
+        minutosTotal: minLancadas + minAjuste,
+        texto: window._fmtMinutosHoras(minLancadas + minAjuste),
+        detalhe: window._fmtMinutosHoras(minLancadas) + " lançadas + " + aj.toLocaleString("pt-BR") + " h de ajuste"
+    };
+};
+
+window.calcularHorasAnoAeronave = function(tail) {
+    return window._fmtMinutosHoras(window.minutosLancadosAno(tail));
 };
 
 // Função que força o valor no campo e o mantém lá
@@ -31992,7 +32070,16 @@ document.addEventListener("DOMContentLoaded", function() {
             var cor = st === "Em opera\u00e7\u00e3o" ? "#30cf8a" : (st === "Em manuten\u00e7\u00e3o" ? "#ff5a5f" : (st === "Indispon\u00edvel" ? "#f2c94c" : "#8fa7bc"));
             
             var _hTotaisStr = (a.total_hours || a.hours || 0).toString().replace(' h', '') + ' h';
-            var _hAnoStr = (typeof window.calcularHorasAnoAeronave === "function") ? window.calcularHorasAnoAeronave(a.tail) : "0 h";
+            var _hAnoStr = "0 h", _hAnoDetalhe = "Horas lançadas no sistema";
+            try {
+              if (typeof window.horasAnoTotalAeronave === "function") {
+                var _hAnoInfo = window.horasAnoTotalAeronave(a);
+                _hAnoStr = _hAnoInfo.texto;
+                _hAnoDetalhe = _hAnoInfo.detalhe;
+              } else if (typeof window.calcularHorasAnoAeronave === "function") {
+                _hAnoStr = window.calcularHorasAnoAeronave(a.tail);
+              }
+            } catch(e) {}
             var _hDispStr = "—";
             var _vCvaStr = "—";
             
@@ -32034,7 +32121,7 @@ document.addEventListener("DOMContentLoaded", function() {
                 '<div style="display:flex; justify-content:space-between; align-items:flex-start; width:100%;"><div><div class="inicio-aero-card__model">' + _e(a.model || "\u2014") + '</div><div class="inicio-aero-card__tail">' + _e(a.tail || "\u2014") + '</div></div><div class="desktop-badge-wrap">' + statusBadge + '</div></div>' +
                 '<div class="aero-info-grid">' +
                   '<div class="aero-info-item"><span>Horas Totais</span><strong>' + _e(_hTotaisStr) + '</strong></div>' +
-                  '<div class="aero-info-item"><span>Horas no Ano</span><strong>' + _e(_hAnoStr) + '</strong></div>' +
+                  '<div class="aero-info-item" title="' + _e(_hAnoDetalhe) + '"><span>Horas no Ano</span><strong>' + _e(_hAnoStr) + '</strong></div>' +
                   '<div class="aero-info-item"><span>Disponíveis</span><strong>' + _e(_hDispStr) + '</strong></div>' +
                   '<div class="aero-info-item"><span>Venc. CVA</span><strong>' + _e(_vCvaStr) + '</strong></div>' +
                 '</div>' +
