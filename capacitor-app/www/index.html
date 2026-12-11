@@ -33613,6 +33613,63 @@ document.addEventListener("DOMContentLoaded", function() {
     throw new Error('HTTP ' + (resp ? resp.status : 'sem acesso ao arquivo'));
   }
 
+  /* ---- Verificação de páginas em branco no merge ---- */
+  async function _carregarPdfJsPasta() {
+    if (window.pdfjsLib) return window.pdfjsLib;
+    await new Promise((res, rej) => {
+      const sc = document.createElement('script');
+      sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+      sc.onload = res; sc.onerror = rej;
+      document.head.appendChild(sc);
+    });
+    window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    return window.pdfjsLib;
+  }
+
+  /* Conta pixels "com conteúdo" em cada página (detecta página em branco) */
+  async function _conteudoPorPagina(bytes) {
+    const lib = await _carregarPdfJsPasta();
+    const pdf = await lib.getDocument({ data: bytes.slice(0) }).promise;
+    const out = [];
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const pg = await pdf.getPage(i);
+      const vp = pg.getViewport({ scale: 0.3 });
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.ceil(vp.width));
+      c.height = Math.max(1, Math.ceil(vp.height));
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+      await pg.render({ canvasContext: ctx, viewport: vp }).promise;
+      const px = ctx.getImageData(0, 0, c.width, c.height).data;
+      let n = 0;
+      for (let k = 0; k < px.length; k += 4) {
+        if (px[k] < 245 || px[k + 1] < 245 || px[k + 2] < 245) n++;
+      }
+      out.push(n);
+    }
+    return out;
+  }
+
+  /* Transforma uma página do PDF em imagem JPEG (plano B quando a cópia sai vazia) */
+  async function _rasterizarPagina(bytes, indice) {
+    const lib = await _carregarPdfJsPasta();
+    const pdf = await lib.getDocument({ data: bytes.slice(0) }).promise;
+    const pg = await pdf.getPage(indice);
+    const vp = pg.getViewport({ scale: 2 });
+    const c = document.createElement('canvas');
+    c.width = Math.ceil(vp.width); c.height = Math.ceil(vp.height);
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+    await pg.render({ canvasContext: ctx, viewport: vp }).promise;
+    const dataUrl = c.toDataURL('image/jpeg', 0.85);
+    const b64 = dataUrl.split(',')[1];
+    const bin = atob(b64);
+    const arr = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    const vp1 = pg.getViewport({ scale: 1 });
+    return { jpg: arr, largura: vp1.width, altura: vp1.height };
+  }
+
   /* Junta todos os PDFs da pasta em um único arquivo */
   window.__pilExportarPasta = async function(pastaId) {
     const pastas = JSON.parse(localStorage.getItem('dv.documentos.v1') || '[]');
@@ -33632,23 +33689,82 @@ document.addEventListener("DOMContentLoaded", function() {
     if (btn) { btn.disabled = true; btn.innerHTML = '⏳ Gerando...'; }
 
     try {
-      const saida = await window.PDFLib.PDFDocument.create();
-      let lidos = 0, falhas = 0;
+      /* 1) baixa tudo e guarda os bytes (precisamos deles 2x) */
+      const fontes = [];
+      let falhas = 0;
       for (const arq of pdfs) {
         try {
           const bytes = await _baixarPdfPasta(arq);
           const doc = await window.PDFLib.PDFDocument.load(bytes, { ignoreEncryption: true });
-          const paginas = await saida.copyPages(doc, doc.getPageIndices());
-          paginas.forEach(pg => saida.addPage(pg));
-          lidos++;
+          fontes.push({ nome: arq.nome, bytes, doc, numPaginas: doc.getPageCount(), brancas: [] });
         } catch(e) {
           console.warn('[exportar] não consegui ler', arq.nome, e);
           falhas++;
         }
       }
-      if (!lidos) throw new Error('Nenhum PDF pôde ser lido (arquivos removidos ou sem permissão).');
+      if (!fontes.length) throw new Error('Nenhum PDF pôde ser lido (arquivos removidos ou sem permissão).');
 
-      const bytes = await saida.save();
+      /* 2) merge simples */
+      const montar = async function(rasterizar) {
+        const saida = await window.PDFLib.PDFDocument.create();
+        for (const f of fontes) {
+          for (let i = 0; i < f.numPaginas; i++) {
+            const alvo = (f.nome + '#' + i);
+            if (rasterizar && rasterizar.has(alvo)) {
+              const img = await _rasterizarPagina(f.bytes, i + 1);
+              const emb = await saida.embedJpg(img.jpg);
+              const pg = saida.addPage([img.largura, img.altura]);
+              pg.drawImage(emb, { x: 0, y: 0, width: img.largura, height: img.altura });
+            } else {
+              const [pg] = await saida.copyPages(f.doc, [i]);
+              saida.addPage(pg);
+            }
+          }
+        }
+        return await saida.save();
+      };
+
+      let bytes = await montar(null);
+
+      /* 3) confere se alguma página saiu em branco e refaz só essas em imagem */
+      if (btn) btn.innerHTML = '⏳ Verificando...';
+      try {
+        const medidas = await _conteudoPorPagina(bytes);
+        const suspeitas = new Set();
+        let cursor = 0;
+        for (const f of fontes) {
+          let origem = [];
+          try { origem = await _conteudoPorPagina(f.bytes); } catch(e) { origem = []; }
+          for (let i = 0; i < f.numPaginas; i++) {
+            const naOrigem = origem[i] || 0;
+            const noMerge = medidas[cursor + i] || 0;
+            if (naOrigem > 40 && noMerge < Math.max(20, naOrigem * 0.2)) {
+              suspeitas.add(f.nome + '#' + i);
+              console.warn('[exportar] página em branco no merge, refazendo em imagem:', f.nome, 'pág.', i + 1);
+            }
+          }
+          cursor += f.numPaginas;
+        }
+        if (suspeitas.size) {
+          bytes = await montar(suspeitas);
+          const depois = await _conteudoPorPagina(bytes).catch(() => null);
+          if (depois) {
+            let ainda = 0;
+            cursor = 0;
+            for (const f of fontes) {
+              for (let i = 0; i < f.numPaginas; i++) {
+                if (suspeitas.has(f.nome + '#' + i) && (depois[cursor + i] || 0) < 20) ainda++;
+              }
+              cursor += f.numPaginas;
+            }
+            if (ainda) console.warn('[exportar] ainda em branco após rasterizar:', ainda, 'página(s)');
+          }
+        }
+      } catch(e) {
+        console.warn('[exportar] verificação de páginas falhou (segue com o merge normal)', e);
+      }
+
+      const lidos = fontes.length;
       const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
       const nomeArq = String(pasta.titulo || 'documentos').replace(/[\\/:*?"<>|]/g, '-') + '.pdf';
       const a = document.createElement('a');
