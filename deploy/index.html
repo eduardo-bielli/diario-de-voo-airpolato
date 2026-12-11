@@ -4192,6 +4192,9 @@ body.is-booting .app {
 .cot-badge{font-size:9px;font-weight:800;text-transform:uppercase;letter-spacing:.05em;padding:4px 9px;border-radius:999px;white-space:nowrap}
 .cot-badge--pend{background:rgba(245,158,11,.18);color:#fbbf24;border:1px solid rgba(245,158,11,.45)}
 .cot-badge--ok{background:rgba(34,197,94,.16);color:#4ade80;border:1px solid rgba(34,197,94,.4)}
+.cot-badge--cancel{background:rgba(148,163,184,.16);color:#cbd5e1;border:1px solid rgba(148,163,184,.45)}
+.cot-card.is-cancelada{opacity:.6}
+.cot-card.is-cancelada:hover{opacity:.85}
 .cot-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:10px;margin-top:12px}
 .cot-kv{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;line-height:1.4}
 .cot-kv b{display:block;font-size:13px;font-weight:700;color:var(--text);text-transform:none;letter-spacing:0;margin-top:2px}
@@ -34784,7 +34787,11 @@ window.CotacaoPage = (function () {
       for (var i = 0; i < arr.length; i++) { if (arr[i] && arr[i].id === _selId) { alvo = arr[i]; break; } }
     }
     var resumo;
-    if (alvo) {
+    if (alvo && alvo.cancelada) {
+      alvo = null;
+      _selId = null;
+      resumo = '<p class="hint" style="margin:0">Esta cota\u00e7\u00e3o foi <b>exclu\u00edda pelo solicitante</b>. Selecione outra na lista.</p>';
+    } else if (alvo) {
       resumo = '<div class="cot-resumo">'
         + "<b>" + esc(alvo.origem_label || alvo.origem_icao || "\u2014") + " \u2192 " + esc(alvo.destino_label || alvo.destino_icao || "\u2014") + "</b><br>"
         + "Ida: " + fmtData(alvo.data_ida) + (alvo.hora_ida ? " " + esc(alvo.hora_ida) : "")
@@ -34903,6 +34910,11 @@ window.CotacaoPage = (function () {
     var achou = false;
     for (var i = 0; i < arr.length; i++) {
       if (arr[i] && arr[i].id === _selId) {
+        if (arr[i].cancelada) {
+          _selId = null;
+          render();
+          return toast("erro", "Cota\u00e7\u00e3o exclu\u00edda", "O solicitante excluiu esta solicita\u00e7\u00e3o.");
+        }
         arr[i].resposta = {
           piloto_id: uidDe(s),
           piloto_nome: s.nome || "Piloto",
@@ -34954,11 +34966,22 @@ window.CotacaoPage = (function () {
 
     var dono = String(alvo.solicitante_id || "") === uid;
     if (perfil !== "admin" && !dono) return;
-    confirmar("Excluir cota\u00e7\u00e3o", "A cota\u00e7\u00e3o ser\u00e1 apagada para todos e n\u00e3o d\u00e1 para desfazer.", function () {
-      gravar(ler().filter(function (x) { return !(x && x.id === id); }));
+    confirmar("Excluir cota\u00e7\u00e3o", "A solicita\u00e7\u00e3o sai da sua lista e os pilotos ver\u00e3o que ela foi exclu\u00edda. N\u00e3o d\u00e1 para desfazer.", function () {
+      var a = ler();
+      for (var j = 0; j < a.length; j++) {
+        if (a[j] && a[j].id === id) {
+          a[j].cancelada = true;
+          a[j].cancelada_em = new Date().toISOString();
+          a[j].cancelada_por_id = uid;
+          a[j].cancelada_por = s.nome || "Solicitante";
+          a[j].status = "cancelada";
+          break;
+        }
+      }
+      gravar(a);
       if (_selId === id) _selId = null;
       render();
-      toast("ok", "\ud83d\uddd1\ufe0f Cota\u00e7\u00e3o exclu\u00edda", "");
+      toast("ok", "\ud83d\uddd1\ufe0f Cota\u00e7\u00e3o exclu\u00edda", "Os pilotos ver\u00e3o que a solicita\u00e7\u00e3o foi exclu\u00edda.");
     });
   }
 
@@ -34968,7 +34991,9 @@ window.CotacaoPage = (function () {
     var uid = uidDe(s);
     return ler().filter(function (c) {
       if (!c || !c.id) return false;
-      if (perfil === "gestor") return String(c.solicitante_id || "") === uid;
+      /* Cancelada: some para quem cancelou, aparece como "cancelada" para os demais */
+      if (c.cancelada && String(c.cancelada_por_id || "") === uid) return false;
+      if (perfil === "gestor") return String(c.solicitante_id || "") === uid && !c.cancelada;
       if (perfil === "piloto") return (Array.isArray(c.oculto_para) ? c.oculto_para.map(String) : []).indexOf(uid) === -1;
       return true;
     }).sort(function (a, b) { return String(b.criado_em || "").localeCompare(String(a.criado_em || "")); });
@@ -34978,19 +35003,20 @@ window.CotacaoPage = (function () {
     var r = c.resposta || null;
     var icao = [c.origem_icao, c.destino_icao].filter(Boolean).join(" \u00b7 ");
     var fuso = fusoTexto(c.origem_icao, c.destino_icao);
-    var podeResp = souPiloto() && !r;
+    var cancelada = c.cancelada === true;
+    var podeResp = souPiloto() && !r && !cancelada;
     var podeDel = (perfil === "piloto") || perfil === "admin" || (perfil === "gestor" && String(c.solicitante_id || "") === uid);
     var rotuloDel = perfil === "piloto" ? "Remover" : "Excluir";
 
     return ''
-      + '<article class="cot-card' + (idx > 0 ? " is-old" : "") + '">'
+      + '<article class="cot-card' + (idx > 0 ? " is-old" : "") + (cancelada ? " is-cancelada" : "") + '">'
       +   '<div class="cot-card__top">'
       +     "<div>"
       +       '<div class="cot-rota">' + esc(c.origem_label || c.origem_icao || "\u2014") + " \u2192 " + esc(c.destino_label || c.destino_icao || "\u2014")
       +         (icao ? "<small>" + esc(icao) + "</small>" : "")
       +       "</div>"
       +     "</div>"
-      +     '<span class="cot-badge ' + (r ? "cot-badge--ok" : "cot-badge--pend") + '">' + (r ? "Respondida" : "Aguardando atualiza\u00e7\u00e3o") + "</span>"
+      +     '<span class="cot-badge ' + (cancelada ? "cot-badge--cancel" : (r ? "cot-badge--ok" : "cot-badge--pend")) + '">' + (cancelada ? "Exclu\u00edda pelo solicitante" : (r ? "Respondida" : "Aguardando atualiza\u00e7\u00e3o")) + "</span>"
       +   "</div>"
       +   '<div class="cot-grid">'
       +     '<div class="cot-kv">Ida<b>' + fmtData(c.data_ida) + (c.hora_ida ? " \u00b7 " + esc(c.hora_ida) : "") + "</b></div>"
@@ -35000,7 +35026,8 @@ window.CotacaoPage = (function () {
       +   "</div>"
       +   (fuso ? '<div class="cot-fuso">' + esc(fuso) + "</div>" : "")
       +   (c.obs ? '<div class="cot-kv cot-kv--txt" style="margin-top:10px">Observa\u00e7\u00f5es<b>' + esc(c.obs) + "</b></div>" : "")
-      +   '<div class="cot-valor"><span>Valor estimado</span><strong>' + (r ? money(r.valor) : "Aguardando atualiza\u00e7\u00e3o") + "</strong>"
+      +   (cancelada ? '<div class="cot-kv cot-kv--txt" style="margin-top:10px">Solicita\u00e7\u00e3o exclu\u00edda<b>' + esc(c.cancelada_por || "Solicitante") + (c.cancelada_em ? " \u00b7 " + fmtQuando(c.cancelada_em) : "") + "</b></div>" : "")
+      +   '<div class="cot-valor"><span>Valor estimado</span><strong>' + (cancelada ? "Solicita\u00e7\u00e3o cancelada" : (r ? money(r.valor) : "Aguardando atualiza\u00e7\u00e3o")) + "</strong>"
       +     (r && r.validade ? "<span>v\u00e1lida at\u00e9 " + fmtData(r.validade) + "</span>" : "") + "</div>"
       +   (r ? '<div class="cot-kv cot-kv--txt" style="margin-top:10px">Respondido por<b>' + esc(r.piloto_nome || "\u2014") + (r.respondido_em ? " \u00b7 " + fmtQuando(r.respondido_em) : "") + "</b></div>" : "")
       +   (r && r.obs ? '<div class="cot-kv cot-kv--txt" style="margin-top:6px">Observa\u00e7\u00e3o do piloto<b>' + esc(r.obs) + "</b></div>" : "")
@@ -35036,7 +35063,7 @@ window.CotacaoPage = (function () {
     var uid = uidDe(s);
     var itens = itensVisiveis(s);
     var topo = g("cotResumoTopo");
-    var pend = itens.filter(function (c) { return !c.resposta; }).length;
+    var pend = itens.filter(function (c) { return !c.resposta && !c.cancelada; }).length;
     if (topo) {
       topo.textContent = !itens.length ? "" : (pend ? pend + (pend === 1 ? " cota\u00e7\u00e3o aguardando" : " cota\u00e7\u00f5es aguardando") : itens.length + (itens.length === 1 ? " cota\u00e7\u00e3o" : " cota\u00e7\u00f5es"));
     }
