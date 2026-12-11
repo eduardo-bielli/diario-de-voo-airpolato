@@ -33184,9 +33184,19 @@ document.addEventListener("DOMContentLoaded", function() {
     const todasPastas = JSON.parse(localStorage.getItem('dv.documentos.v1') || '[]');
     
     // Filtro de privacidade
+    const usersTodos = JSON.parse(localStorage.getItem('dv.users.v1') || '[]');
+    const donoEhAdmin = (p) => {
+      const u = usersTodos.find(x => String(x.id) === String(p.dono_id));
+      return !!u && u.perfil === 'admin';
+    };
+
     const pastasVisiveis = todasPastas.filter(p => {
       if (String(p.dono_id) === String(sessao.id)) return true;      // dono sempre vê
-      if (p.privacidade === 'privado') return false;                 // "Só eu" — ninguém mais, nem admin
+      if (p.privacidade === 'privado') {
+        /* pasta privada de piloto: administradores acompanham.
+           pasta privada de administrador: só ele. */
+        return isAdmin && !donoEhAdmin(p);
+      }
       if (p.privacidade === 'todos') return true;                    // compartilhada com todos
       if (p.privacidade === 'custom') {
         return Array.isArray(p.compartilhado_com) && p.compartilhado_com.some(id => String(id) === String(sessao.id));
@@ -33286,6 +33296,16 @@ document.addEventListener("DOMContentLoaded", function() {
         + '</label>';
     }).join('');
     if (!compartilhaveis.length) lista.innerHTML = '<p class="hint" style="margin:0">Nenhum outro usuário cadastrado.</p>';
+
+    /* "Privado" significa coisas diferentes para admin e piloto */
+    const selPrivacidade = document.getElementById('pilPastaPrivacidade');
+    const ehAdminAgora = !!(sessao && sessao.perfil === 'admin');
+    if (selPrivacidade && selPrivacidade.options[0]) {
+      selPrivacidade.options[0].textContent = ehAdminAgora
+        ? '🔒 Privado — Só eu'
+        : '🔒 Privado — Só eu e administradores';
+    }
+    if (typeof window.__pilDicaPrivacidade === 'function') window.__pilDicaPrivacidade(selPrivacidade.value);
 
     document.getElementById('pilPastaModal').classList.add('is-open');
   }
@@ -34365,8 +34385,12 @@ document.addEventListener("DOMContentLoaded", function() {
     window.__pilDicaPrivacidade = function(valor) {
       const el = document.getElementById('pilPastaPrivacidadeDica');
       if (!el) return;
+      const sessaoAtual = (typeof Session !== 'undefined' && Session.get) ? Session.get() : null;
+      const ehAdminAgora = !!(sessaoAtual && sessaoAtual.perfil === 'admin');
       const textos = {
-        privado: 'Só você vê esta pasta — nem administradores têm acesso.',
+        privado: ehAdminAgora
+          ? 'Só você vê esta pasta — nem outros administradores têm acesso.'
+          : 'Só você vê esta pasta. Administradores também conseguem acessá-la.',
         todos: 'Todos os usuários ativos do sistema veem esta pasta.',
         custom: 'Só você e as pessoas marcadas abaixo veem esta pasta.'
       };
