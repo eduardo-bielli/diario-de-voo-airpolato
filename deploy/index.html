@@ -4169,6 +4169,42 @@ body.is-booting .app {
 @media (min-width: 641px) {
   .comp-cards-wrap { display: none !important; }
 }
+/* ===== Cotação de Voo ===== */
+.cot-wrap{display:grid;grid-template-columns:minmax(300px,390px) 1fr;gap:16px;padding:16px 20px;flex:1;min-height:0;overflow:auto;align-items:start}
+@media (max-width:980px){.cot-wrap{grid-template-columns:1fr;padding:12px;gap:12px}}
+.cot-col{display:flex;flex-direction:column;gap:14px;min-width:0}
+.cot-box{border:1px solid var(--line);border-radius:12px;padding:14px;background:var(--bg)}
+.cot-box h4{margin:0 0 12px;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:800}
+.cot-form-2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.cot-form-2--tight{grid-template-columns:104px 1fr}
+@media (max-width:560px){.cot-form-2{grid-template-columns:1fr}.cot-form-2--tight{grid-template-columns:1fr}}
+.cot-fuso{display:block;font-size:10px;color:var(--muted);margin-top:5px;line-height:1.45;text-transform:none;letter-spacing:0}
+.cot-card{border:1px solid var(--line);border-radius:12px;padding:14px;background:var(--panel);transition:opacity .18s}
+.cot-card+.cot-card{margin-top:10px}
+.cot-card.is-old{opacity:.5}
+.cot-card.is-old:hover{opacity:1}
+.cot-card__top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.cot-rota{font-size:14px;font-weight:800;color:var(--text);line-height:1.3}
+.cot-rota small{display:block;font-size:10px;font-weight:700;color:var(--muted);letter-spacing:.05em;margin-top:3px}
+.cot-badge{font-size:9px;font-weight:800;text-transform:uppercase;letter-spacing:.05em;padding:4px 9px;border-radius:999px;white-space:nowrap}
+.cot-badge--pend{background:rgba(245,158,11,.18);color:#fbbf24;border:1px solid rgba(245,158,11,.45)}
+.cot-badge--ok{background:rgba(34,197,94,.16);color:#4ade80;border:1px solid rgba(34,197,94,.4)}
+.cot-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:10px;margin-top:12px}
+.cot-kv{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;line-height:1.4}
+.cot-kv b{display:block;font-size:13px;font-weight:700;color:var(--text);text-transform:none;letter-spacing:0;margin-top:2px}
+.cot-kv--txt b{font-size:12px;font-weight:600;line-height:1.45}
+.cot-valor{margin-top:12px;padding:11px 12px;border-radius:10px;background:var(--nav-active-bg);display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+.cot-valor strong{font-size:17px;color:var(--text)}
+.cot-valor span{font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+.cot-actions{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;align-items:center}
+.cot-actions .btn{font-size:12px;padding:7px 12px}
+.cot-resumo{border:1px dashed var(--line);border-radius:10px;padding:10px 12px;font-size:12px;line-height:1.55;color:var(--text);word-break:break-word}
+.cot-confirm{display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:100000;align-items:center;justify-content:center;padding:20px}
+.cot-confirm.is-open{display:flex}
+.cot-confirm__box{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:20px;max-width:430px;width:100%;box-shadow:0 20px 50px rgba(0,0,0,.45);box-sizing:border-box}
+.cot-confirm__box h4{margin:0 0 8px;font-size:16px;color:var(--text);text-transform:none;letter-spacing:0}
+.cot-confirm__box p{margin:0 0 18px;font-size:13px;line-height:1.55;color:var(--muted);white-space:pre-line}
+.cot-confirm__acoes{display:flex;gap:10px;justify-content:flex-end}
 </style>
 </head>
 
@@ -4247,6 +4283,7 @@ body.is-booting .app {
   <div class="mobile-sheet__handle"></div>
   <h2 class="mobile-sheet__title">Mais</h2>
   <nav class="mobile-sheet__nav">
+    <button type="button" data-mobile-page="cotacao"><span data-icon="dollar"></span><span>Cotação Voo</span></button>
     <button type="button" data-mobile-page="troca-horas"><span data-icon="refresh"></span><span>Troca de Horas</span></button>
     <button type="button" data-mobile-page="maintenance"><span data-icon="wrench"></span><span>Manutenção</span></button>
     <button type="button" data-mobile-page="config"><span data-icon="settings"></span><span>Configurações</span></button>
@@ -4274,6 +4311,7 @@ body.is-booting .app {
 
       <p class="nav__title">Operação</p>
       <button class="nav__item" data-page="agenda"><span data-icon="calendar"></span>Agenda</button>
+      <button class="nav__item" data-page="cotacao" data-role="admin,gestor,piloto"><span data-icon="dollar"></span>Cotação Voo</button>
       <button class="nav__item" data-page="map"><span data-icon="target"></span>Mapa</button>
       <button class="nav__item" data-page="troca-horas" data-role="admin,piloto"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg> Troca de Horas</button>
       <button class="nav__item" data-page="flights"><span data-icon="plane"></span>Voos Executados</button>
@@ -4984,6 +5022,21 @@ body.is-booting .app {
         </div>
         <div id="thLista" style="padding:16px 20px">
           <p class="hint" style="text-align:center;padding:20px">Nenhum lançamento ainda. Use os botões acima para começar.</p>
+        </div>
+      </div>
+    </section>
+    <section class="page" id="page-cotacao" hidden>
+      <div class="panel" style="flex:1;min-height:0;display:flex;flex-direction:column">
+        <header class="panel__head">
+          <div>
+            <h3>💲 Cotação de Voo</h3>
+            <p class="hint" style="margin:4px 0 0">Solicite a estimativa de custo do voo — os pilotos respondem com o valor.</p>
+          </div>
+          <span id="cotResumoTopo" style="font-size:11px;font-weight:700;color:var(--muted)"></span>
+        </header>
+        <div class="cot-wrap">
+          <div class="cot-col" id="cotColForm"></div>
+          <div class="cot-col" id="cotColLista"></div>
         </div>
       </div>
     </section>
@@ -5738,11 +5791,13 @@ window.dvDebug = function(on) {
 const Autocomplete = (() => {
   function esc(s){ return String(s??"").replace(/[&<>"']/g, m => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#039;"}[m])); }
   function trunc(s,n){ s=String(s??""); return s.length>n ? s.slice(0,n-1)+"…" : s; }
-  function attach(inputId, dropdownId, secondaryId, onSelect) {
+  function attach(inputId, dropdownId, secondaryId, onSelect, opts) {
     const input = typeof inputId === "string" ? document.getElementById(inputId) : inputId;
     const dropdown = typeof dropdownId === "string" ? document.getElementById(dropdownId) : dropdownId;
     const secondary = typeof secondaryId === "string" ? document.getElementById(secondaryId) : (secondaryId || null);
     if (!input || !dropdown) return null;
+    /* keepTyped: mantém no campo o texto digitado (a linha secundária mostra ICAO/cidade) */
+    const keepTyped = !!(opts && opts.keepTyped);
     let highlighted = -1;
     let justSelected = false;
     function render(items) {
@@ -5764,8 +5819,14 @@ const Autocomplete = (() => {
     function selectItem(icao) {
       const a = Aero.byIcao(icao);
       if (!a) return;
-      input.value = a.icao;
-      if (secondary) secondary.textContent = a.cidade+(a.uf ? " · "+a.uf : "")+(a.nome ? " — "+trunc(a.nome,50) : "");
+      if (keepTyped) {
+        const digitado = String(input.value || "").trim();
+        input.value = digitado || a.cidade || a.nome || a.icao;
+        if (secondary) secondary.textContent = a.icao + " · " + a.cidade + (a.uf ? " · "+a.uf : "") + (a.nome ? " — "+trunc(a.nome,50) : "");
+      } else {
+        input.value = a.icao;
+        if (secondary) secondary.textContent = a.cidade+(a.uf ? " · "+a.uf : "")+(a.nome ? " — "+trunc(a.nome,50) : "");
+      }
       dropdown.classList.remove("is-open");
       justSelected = true;
       if (onSelect) onSelect(a);
@@ -7663,7 +7724,8 @@ const Migrar = (() => {
     "dv.aerodromosOverrides.v1",
     "dv.trocaHoras.v1",
     "dv.trocaHoras.empresas.v1",
-    "dv.trocaHoras.links.v1"
+    "dv.trocaHoras.links.v1",
+    "dv.cotacoes.v1"
     /* dv.activity.v1 — incluir se for log compartilhado */
   ];
   const localValue = (k) => {
@@ -7758,7 +7820,8 @@ const Cloud = (() => {
     "dv.aerodromosOverrides.v1",
     "dv.trocaHoras.v1",
     "dv.trocaHoras.empresas.v1",
-    "dv.trocaHoras.links.v1"
+    "dv.trocaHoras.links.v1",
+    "dv.cotacoes.v1"
     /* dv.activity.v1    — local (histórico da máquina) */
     /* dv.session.v1     — local (sessão) */
     /* dv.use_cloud      — local (config) */
@@ -7874,7 +7937,8 @@ const Cloud = (() => {
       "dv.disponibilidade.v1":() => { if (typeof Disponibilidade !== "undefined" && Disponibilidade.recarregar) return Disponibilidade.recarregar(); },
       "dv.settings.v3":      () => { if (typeof Theme !== "undefined" && Theme.load) return Theme.load(); },
       "dv.financeiro.aeronaves.v1": () => { if (window.FinanceiroAeronavePage && window.FinanceiroAeronavePage.render) return window.FinanceiroAeronavePage.render(); },
-      "dv.solicitantes.v1":  () => { if (typeof Solicitantes !== "undefined" && Solicitantes.load) return Solicitantes.load().then(() => { if (Solicitantes.renderList) Solicitantes.renderList(); }); }
+      "dv.solicitantes.v1":  () => { if (typeof Solicitantes !== "undefined" && Solicitantes.load) return Solicitantes.load().then(() => { if (Solicitantes.renderList) Solicitantes.renderList(); }); },
+      "dv.cotacoes.v1":      () => { if (window.CotacaoPage && window.CotacaoPage.render) return window.CotacaoPage.render(); }
     };
     /* Trava contra race condition: se alteramos localmente < 2s atras, ignora o Realtime */
     if (_ultimaAlteracaoLocal[key] && (Date.now() - _ultimaAlteracaoLocal[key] < 2000)) {
@@ -15043,8 +15107,8 @@ const Custos = (() => {
 
 const MENU_POR_PERFIL = {
   admin: null,  /* null = vê tudo */
-  piloto: ["dashboard","agenda","piloto","flights","map","aircraft-crud","maintenance","solicitantes","passageiros","registros","airports","backup","financeiro"],
-  gestor: ["agenda","flights","map","passageiros"],
+  piloto: ["dashboard","agenda","cotacao","piloto","flights","map","aircraft-crud","maintenance","solicitantes","passageiros","registros","airports","backup","financeiro"],
+  gestor: ["agenda","cotacao","flights","map","passageiros"],
   passageiro: ["agenda"]
 };
 
@@ -15052,6 +15116,7 @@ const MENU_POR_PERFIL = {
 const MENUS_DISPONIVEIS = [
   { id: "dashboard",     label: "Dashboard" },
   { id: "agenda",        label: "Agenda" },
+  { id: "cotacao",       label: "Cotação de Voo" },
   { id: "piloto",        label: "Pilotos/Escala" },
   { id: "flights",       label: "Voos Executados" },
   { id: "map",           label: "Mapa / Posição" },
@@ -15093,6 +15158,9 @@ function aplicarVisibilidadeMenu() {
     }
     if (!page) return;
     btn.style.display = podeVerMenu(page) ? "" : "none";
+  });
+  document.querySelectorAll(".mobile-sheet__nav button[data-mobile-page]").forEach(btn => {
+    btn.style.display = podeVerMenu(btn.dataset.mobilePage) ? "" : "none";
   });
   /* Esconde títulos de seção se todos os itens abaixo estão ocultos */
   document.querySelectorAll(".nav__title").forEach(title => {
@@ -18369,8 +18437,8 @@ window.addEventListener("sessionUpdated", function(ev) {
 });
 
 const Router = (() => {
-  const PAGES = ["dashboard","inicio","config","agenda","piloto","ciclos","troca-horas","backup","users","passageiros","solicitantes","registros","financeiro","airports","flights","map","maintenance","comprovantes"];
-  const TITLES = { dashboard:"Dashboard", inicio:"Início", config:"Configurações", agenda:"Agenda", piloto:"Pilotos", ciclos:"Ciclo/ano", "troca-horas":"Troca de Horas", backup:"Backup e Monitoramento", users:"Usuários", passageiros:"Passageiros", solicitantes:"Solicitantes", registros:"Registros", airports:"Aeroportos", flights:"Voos Executados", map:"Mapa / Posição", maintenance:"Manutenção", comprovantes:"Comprovantes", financeiro:"Financeiro" };
+  const PAGES = ["dashboard","inicio","config","agenda","cotacao","piloto","ciclos","troca-horas","backup","users","passageiros","solicitantes","registros","financeiro","airports","flights","map","maintenance","comprovantes"];
+  const TITLES = { dashboard:"Dashboard", inicio:"Início", config:"Configurações", agenda:"Agenda", piloto:"Pilotos", ciclos:"Ciclo/ano", "troca-horas":"Troca de Horas", cotacao:"Cotação de Voo", backup:"Backup e Monitoramento", users:"Usuários", passageiros:"Passageiros", solicitantes:"Solicitantes", registros:"Registros", airports:"Aeroportos", flights:"Voos Executados", map:"Mapa / Posição", maintenance:"Manutenção", comprovantes:"Comprovantes", financeiro:"Financeiro" };
   
   /* ============================================================
      MAPA DE PERMISSÕES: Quais perfis podem acessar cada página
@@ -18383,6 +18451,7 @@ const Router = (() => {
     "piloto":         ["admin", "piloto"],
     "ciclos":         ["admin", "piloto"],
     "troca-horas":    ["admin", "piloto"],
+    "cotacao":        ["admin", "gestor", "piloto"],
     "backup":         ["admin"],
     "users":          ["admin"],
     "passageiros":    ["admin", "gestor"],
@@ -18452,6 +18521,8 @@ const Router = (() => {
         Tripulacao.setView("voos");
       } else if (page === "ciclos" && typeof CiclosPage !== "undefined" && CiclosPage.render) {
         CiclosPage.render();
+      } else if (page === "cotacao" && window.CotacaoPage) {
+        window.CotacaoPage.render();
       } else if (page === "troca-horas" && typeof TrocaHoras !== "undefined") {
         TrocaHoras.initListeners();
         TrocaHoras.render();
@@ -28351,7 +28422,7 @@ Router.init();
         Aircraft.openList();
         return;
       }
-      if (["dashboard","agenda","piloto","ciclos","troca-horas","backup","users","passageiros","solicitantes","registros","financeiro","airports","flights","map","maintenance"].includes(p)) {
+      if (["dashboard","agenda","cotacao","piloto","ciclos","troca-horas","backup","users","passageiros","solicitantes","registros","financeiro","airports","flights","map","maintenance"].includes(p)) {
         Router.go(p);
         if (p === "users") {
           Users.recarregarDaTabela ? Users.recarregarDaTabela() : Users.renderList();
@@ -30134,7 +30205,7 @@ document.addEventListener('click', function(e) {
 
   /* Global: sync mobile tabs (chamado por Router.go e fecharSheet) */
   window._dvSyncMobileTabs = function(page) {
-    var _maisPages = ["troca-horas", "maintenance", "backup", "registros", "config"];
+    var _maisPages = ["cotacao", "troca-horas", "maintenance", "backup", "registros", "config"];
     var _effectivePage = (page === "dashboard") ? "inicio" : page;
     document.querySelectorAll(".mobile-bottomnav button[data-mobile-tab]").forEach(function(b) {
       var tab = b.dataset.mobileTab;
@@ -34464,6 +34535,497 @@ document.addEventListener("DOMContentLoaded", function() {
     const btnSalvar = document.getElementById('pilPdfSalvar');
     if (btnSalvar) btnSalvar.addEventListener('click', salvarDatas);
   });
+})();
+</script>
+<script>
+/* ============================================================
+   COTAÇÃO DE VOO
+   Solicitante (gestor/admin) pede estimativa; pilotos respondem.
+   Dados em localStorage "dv.cotacoes.v1" (sincroniza via kv_store).
+   ============================================================ */
+window.CotacaoPage = (function () {
+  "use strict";
+  var KEY = "dv.cotacoes.v1";
+  var _selId = null;
+  var _wired = false;
+  var _limparForm = false;
+
+  function esc(v) {
+    return String(v == null ? "" : v).replace(/[&<>"']/g, function (m) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" }[m];
+    });
+  }
+  function money(v) {
+    if (typeof Fmt !== "undefined" && Fmt.money) return Fmt.money(v);
+    return "R$ " + (Number(v) || 0).toFixed(2).replace(".", ",");
+  }
+  function toast(tipo, titulo, msg) {
+    if (typeof window.mostrarToast === "function") {
+      try { window.mostrarToast(tipo, titulo, msg); return; } catch (e) {}
+    }
+    console.log("[cotacao] " + tipo + " — " + titulo + ": " + msg);
+  }
+  function sessao() { return (typeof Session !== "undefined" && Session.get) ? Session.get() : null; }
+  function perfilDe(s) { return (s && s.perfil) || ""; }
+  function uidDe(u) { return u ? String(u.id || "") : ""; }
+
+  function ler() {
+    try {
+      var o = JSON.parse(localStorage.getItem(KEY) || "[]");
+      return Array.isArray(o) ? o : [];
+    } catch (e) { return []; }
+  }
+  function gravar(arr) { localStorage.setItem(KEY, JSON.stringify(arr)); }
+
+  function fmtData(iso) {
+    if (!iso) return "";
+    var p = String(iso).slice(0, 10).split("-");
+    return p.length === 3 ? p[2] + "/" + p[1] + "/" + p[0] : String(iso);
+  }
+  function fmtQuando(iso) {
+    if (!iso) return "";
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return "";
+    var dd = String(d.getDate()).padStart(2, "0");
+    var mm = String(d.getMonth() + 1).padStart(2, "0");
+    return dd + "/" + mm + "/" + d.getFullYear() + " " + String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+  }
+  function parseValor(txt) {
+    var s = String(txt || "").replace(/[^\d.,-]/g, "");
+    if (!s) return 0;
+    if (s.indexOf(",") > -1) s = s.replace(/\./g, "").replace(",", ".");
+    var n = parseFloat(s);
+    return isFinite(n) ? n : 0;
+  }
+  function fusoTexto(origem, destino) {
+    if (!origem || !destino) return "";
+    if (typeof deltaFusoHorario !== "function" || typeof getFusoHora !== "function") return "";
+    var delta = deltaFusoHorario(origem, destino);
+    if (!delta) return "";
+    var off = getFusoHora(destino);
+    var sinal = off < 0 ? "\u2212" : "+";
+    var rel = delta > 0 ? (delta + "h \u00e0 frente da origem") : (Math.abs(delta) + "h atr\u00e1s da origem");
+    return "Destino em UTC" + sinal + Math.abs(off) + " \u00b7 " + rel;
+  }
+
+  function g(id) { return document.getElementById(id); }
+  function val(id) { var el = g(id); return el ? (el.value || "").trim() : ""; }
+  function textoLocal(inp) { return inp ? String(inp.value || "").trim() : ""; }
+  function icaoDe(inp) {
+    if (!inp) return "";
+    if (inp.dataset && inp.dataset.selected) return String(inp.dataset.selected).toUpperCase();
+    var t = textoLocal(inp).toUpperCase();
+    return /^[A-Z]{4}$/.test(t) ? t : "";
+  }
+  function resolverManual(inp, sec) {
+    if (!inp || icaoDe(inp)) return;
+    var t = textoLocal(inp).toUpperCase();
+    if (!/^[A-Z]{4}$/.test(t)) return;
+    if (typeof Aero === "undefined" || !Aero.byIcao) return;
+    var a = Aero.byIcao(t);
+    if (!a) return;
+    inp.dataset.selected = a.icao;
+    if (sec) sec.textContent = a.icao + " \u00b7 " + a.cidade + (a.uf ? " \u00b7 " + a.uf : "") + (a.nome ? " \u2014 " + a.nome : "");
+  }
+
+  /* ---------- confirmação (popup próprio: confirm() nativo é instável no WKWebView) ---------- */
+  function confirmar(titulo, texto, onOk) {
+    var el = g("cotConfirm");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "cotConfirm";
+      el.className = "cot-confirm";
+      el.innerHTML = '<div class="cot-confirm__box">'
+        + '<h4 id="cotConfirmTitulo"></h4>'
+        + '<p id="cotConfirmTexto"></p>'
+        + '<div class="cot-confirm__acoes">'
+        + '<button type="button" class="btn btn--secondary" id="cotConfirmNao">Cancelar</button>'
+        + '<button type="button" class="btn" id="cotConfirmSim">Confirmar</button>'
+        + "</div></div>";
+      document.body.appendChild(el);
+      el.addEventListener("click", function (e) { if (e.target === el) fechar(); });
+      el.querySelector("#cotConfirmNao").addEventListener("click", fechar);
+      el.querySelector("#cotConfirmSim").addEventListener("click", function () {
+        var fn = el._onOk;
+        fechar();
+        if (typeof fn === "function") fn();
+      });
+    }
+    function fechar() { el.classList.remove("is-open"); el._onOk = null; }
+    el._onOk = onOk;
+    g("cotConfirmTitulo").textContent = titulo;
+    g("cotConfirmTexto").textContent = texto;
+    el.classList.add("is-open");
+  }
+
+  /* ---------- preserva o que está digitado entre re-renders ---------- */
+  var CAMPOS = ["cotDataIda", "cotHoraIda", "cotDataVolta", "cotHoraVolta", "cotOrigem", "cotDestino", "cotPax", "cotObs", "cotValor", "cotValidade", "cotRespObs"];
+  function snapshot() {
+    var out = { valores: {}, sels: {}, secs: {} };
+    CAMPOS.forEach(function (id) {
+      var el = g(id);
+      if (!el) return;
+      out.valores[id] = el.value;
+      if (el.dataset && el.dataset.selected) out.sels[id] = el.dataset.selected;
+    });
+    ["cotOrigem", "cotDestino"].forEach(function (id) {
+      var sec = g(id + "Sec");
+      if (sec) out.secs[id] = sec.textContent;
+    });
+    return out;
+  }
+  function restore(snap) {
+    if (!snap) return;
+    Object.keys(snap.valores).forEach(function (id) {
+      var el = g(id);
+      if (el && !el.value) el.value = snap.valores[id];
+    });
+    Object.keys(snap.sels).forEach(function (id) {
+      var el = g(id);
+      if (el && !(el.dataset && el.dataset.selected)) el.dataset.selected = snap.sels[id];
+    });
+    Object.keys(snap.secs).forEach(function (id) {
+      var sec = g(id + "Sec");
+      if (sec && !sec.textContent) sec.textContent = snap.secs[id];
+    });
+  }
+
+  /* ---------- formulários ---------- */
+  function formNovaHtml() {
+    return ''
+      + '<div class="cot-box">'
+      +   "<h4>Nova cota\u00e7\u00e3o</h4>"
+      +   '<div class="cot-form-2">'
+      +     '<label class="field"><span>Data de ida</span><input type="date" id="cotDataIda"></label>'
+      +     '<label class="field"><span>Hor\u00e1rio previsto</span><input type="time" id="cotHoraIda"></label>'
+      +     '<label class="field"><span>Data de volta</span><input type="date" id="cotDataVolta"></label>'
+      +     '<label class="field"><span>Hor\u00e1rio previsto (volta)</span><input type="time" id="cotHoraVolta"></label>'
+      +   "</div>"
+      +   '<div class="cot-form-2" style="margin-top:10px">'
+      +     '<label class="field"><span>Origem</span>'
+      +       '<div class="autocomplete">'
+      +         '<input type="text" id="cotOrigem" placeholder="Cidade, localidade ou ICAO" autocomplete="off">'
+      +         '<span class="autocomplete__secondary" id="cotOrigemSec"></span>'
+      +         '<div class="autocomplete__dropdown" id="cotOrigemDrop"></div>'
+      +       "</div>"
+      +     "</label>"
+      +     '<label class="field"><span>Destino</span>'
+      +       '<div class="autocomplete">'
+      +         '<input type="text" id="cotDestino" placeholder="Cidade, localidade ou ICAO" autocomplete="off">'
+      +         '<span class="autocomplete__secondary" id="cotDestinoSec"></span>'
+      +         '<div class="autocomplete__dropdown" id="cotDestinoDrop"></div>'
+      +       "</div>"
+      +       '<div class="cot-fuso" id="cotFuso"></div>'
+      +     "</label>"
+      +   "</div>"
+      +   '<div class="cot-form-2 cot-form-2--tight" style="margin-top:10px">'
+      +     '<label class="field"><span>Passageiros</span><input type="number" id="cotPax" min="1" step="1" value="1"></label>'
+      +     '<label class="field"><span>Observa\u00e7\u00f5es</span><input type="text" id="cotObs" maxlength="200" placeholder="Opcional"></label>'
+      +   "</div>"
+      +   '<button type="button" class="btn" id="cotBtnSolicitar" style="margin-top:12px;width:100%">Solicitar cota\u00e7\u00e3o</button>'
+      + "</div>";
+  }
+
+  function formRespHtml() {
+    var alvo = null;
+    if (_selId) {
+      var arr = ler();
+      for (var i = 0; i < arr.length; i++) { if (arr[i] && arr[i].id === _selId) { alvo = arr[i]; break; } }
+    }
+    var resumo;
+    if (alvo) {
+      resumo = '<div class="cot-resumo">'
+        + "<b>" + esc(alvo.origem_label || alvo.origem_icao || "\u2014") + " \u2192 " + esc(alvo.destino_label || alvo.destino_icao || "\u2014") + "</b><br>"
+        + "Ida: " + fmtData(alvo.data_ida) + (alvo.hora_ida ? " " + esc(alvo.hora_ida) : "")
+        + (alvo.data_volta ? " \u00b7 Volta: " + fmtData(alvo.data_volta) + (alvo.hora_volta ? " " + esc(alvo.hora_volta) : "") : "")
+        + "<br>Passageiros: " + esc(alvo.pax || 1)
+        + (alvo.obs ? "<br>Obs.: " + esc(alvo.obs) : "")
+        + "</div>";
+    } else {
+      resumo = '<p class="hint" style="margin:0">Selecione uma cota\u00e7\u00e3o na lista ao lado e toque em \u201cResponder\u201d.</p>';
+    }
+    return ''
+      + '<div class="cot-box">'
+      +   "<h4>Responder cota\u00e7\u00e3o</h4>"
+      +   resumo
+      +   '<div id="cotRespCampos" style="margin-top:12px' + (alvo ? "" : ";display:none") + '">'
+      +     '<div class="cot-form-2">'
+      +       '<label class="field"><span>Valor estimado (R$)</span><input type="text" id="cotValor" inputmode="decimal" placeholder="0,00"></label>'
+      +       '<label class="field"><span>Validade da proposta</span><input type="date" id="cotValidade"></label>'
+      +     "</div>"
+      +     '<label class="field" style="margin-top:10px"><span>Observa\u00e7\u00e3o</span><input type="text" id="cotRespObs" maxlength="200" placeholder="Opcional"></label>'
+      +     '<div class="cot-actions">'
+      +       '<button type="button" class="btn" id="cotBtnResponder">Enviar resposta</button>'
+      +       '<button type="button" class="btn btn--secondary" id="cotBtnCancelarResp">Cancelar</button>'
+      +     "</div>"
+      +   "</div>"
+      + "</div>";
+  }
+
+  function atualizarFuso() {
+    var el = g("cotFuso");
+    if (!el) return;
+    var icaoO = icaoDe(g("cotOrigem"));
+    var icaoD = icaoDe(g("cotDestino"));
+    el.textContent = (icaoO && icaoD) ? fusoTexto(icaoO, icaoD) : "";
+  }
+
+  function wireNova() {
+    if (typeof Autocomplete !== "undefined" && Autocomplete.attach) {
+      Autocomplete.attach("cotOrigem", "cotOrigemDrop", "cotOrigemSec", function () { setTimeout(atualizarFuso, 0); }, { keepTyped: true });
+      Autocomplete.attach("cotDestino", "cotDestinoDrop", "cotDestinoSec", function () { setTimeout(atualizarFuso, 0); }, { keepTyped: true });
+    }
+    var o = g("cotOrigem");
+    var d = g("cotDestino");
+    if (o) o.addEventListener("blur", function () { resolverManual(o, g("cotOrigemSec")); atualizarFuso(); });
+    if (d) d.addEventListener("blur", function () { resolverManual(d, g("cotDestinoSec")); atualizarFuso(); });
+    var btn = g("cotBtnSolicitar");
+    if (btn) btn.addEventListener("click", solicitar);
+  }
+
+  function wireResp() {
+    var b = g("cotBtnResponder");
+    if (b) b.addEventListener("click", responder);
+    var c = g("cotBtnCancelarResp");
+    if (c) c.addEventListener("click", function () { _selId = null; render(); });
+    var v = g("cotValor");
+    if (v) v.addEventListener("blur", function () {
+      var n = parseValor(v.value);
+      if (n > 0) v.value = n.toFixed(2).replace(".", ",");
+    });
+  }
+
+  /* ---------- ações ---------- */
+  function solicitar() {
+    var s = sessao();
+    if (!s) return;
+    var dataIda = val("cotDataIda");
+    var horaIda = val("cotHoraIda");
+    var dataVolta = val("cotDataVolta");
+    var horaVolta = val("cotHoraVolta");
+    var inpO = g("cotOrigem");
+    var inpD = g("cotDestino");
+    var rotO = textoLocal(inpO);
+    var rotD = textoLocal(inpD);
+
+    if (!dataIda) return toast("erro", "Data de ida", "Informe a data de ida.");
+    if (!horaIda) return toast("erro", "Hor\u00e1rio previsto", "Informe o hor\u00e1rio previsto de ida.");
+    if (dataVolta && !horaVolta) return toast("erro", "Volta", "Informe o hor\u00e1rio previsto da volta (ou apague a data de volta).");
+    if (!rotO) return toast("erro", "Origem", "Informe a origem do voo.");
+    if (!rotD) return toast("erro", "Destino", "Informe o destino do voo.");
+
+    var pax = parseInt(val("cotPax"), 10);
+    if (!isFinite(pax) || pax < 1) pax = 1;
+
+    var nova = {
+      id: "cot-" + Date.now() + "-" + Math.random().toString(36).slice(2, 7),
+      criado_em: new Date().toISOString(),
+      solicitante_id: uidDe(s),
+      solicitante_nome: s.nome || "\u2014",
+      data_ida: dataIda,
+      hora_ida: horaIda,
+      data_volta: dataVolta,
+      hora_volta: horaVolta,
+      origem_label: rotO,
+      origem_icao: icaoDe(inpO),
+      destino_label: rotD,
+      destino_icao: icaoDe(inpD),
+      pax: pax,
+      obs: val("cotObs"),
+      status: "aguardando",
+      resposta: null,
+      oculto_para: []
+    };
+    gravar([nova].concat(ler()));
+    _selId = null;
+    _limparForm = true;
+    render();
+    toast("ok", "\u2705 Cota\u00e7\u00e3o enviada", "Aguardando resposta dos pilotos.");
+  }
+
+  function responder() {
+    var s = sessao();
+    if (!s || !_selId) return;
+    var v = parseValor(val("cotValor"));
+    if (!(v > 0)) return toast("erro", "Valor estimado", "Informe o valor estimado da cota\u00e7\u00e3o.");
+    var arr = ler();
+    var achou = false;
+    for (var i = 0; i < arr.length; i++) {
+      if (arr[i] && arr[i].id === _selId) {
+        arr[i].resposta = {
+          piloto_id: uidDe(s),
+          piloto_nome: s.nome || "Piloto",
+          valor: v,
+          validade: val("cotValidade"),
+          obs: val("cotRespObs"),
+          respondido_em: new Date().toISOString()
+        };
+        arr[i].status = "respondida";
+        achou = true;
+        break;
+      }
+    }
+    if (!achou) return;
+    gravar(arr);
+    _selId = null;
+    render();
+    toast("ok", "\u2705 Resposta enviada", "O solicitante j\u00e1 pode ver o valor estimado.");
+  }
+
+  function excluir(id) {
+    var s = sessao();
+    if (!s || !id) return;
+    var perfil = perfilDe(s);
+    var uid = uidDe(s);
+    var arr = ler();
+    var alvo = null;
+    for (var i = 0; i < arr.length; i++) { if (arr[i] && arr[i].id === id) { alvo = arr[i]; break; } }
+    if (!alvo) return;
+
+    if (perfil === "piloto") {
+      confirmar("Remover da minha lista", "Esta cota\u00e7\u00e3o sai da sua lista. O solicitante continua vendo a resposta.", function () {
+        var a = ler();
+        for (var j = 0; j < a.length; j++) {
+          if (a[j] && a[j].id === id) {
+            var oc = Array.isArray(a[j].oculto_para) ? a[j].oculto_para.map(String) : [];
+            if (oc.indexOf(uid) === -1) oc.push(uid);
+            a[j].oculto_para = oc;
+            break;
+          }
+        }
+        gravar(a);
+        if (_selId === id) _selId = null;
+        render();
+        toast("ok", "Removida da sua lista", "Ela n\u00e3o aparece mais para voc\u00ea.");
+      });
+      return;
+    }
+
+    var dono = String(alvo.solicitante_id || "") === uid;
+    if (perfil !== "admin" && !dono) return;
+    confirmar("Excluir cota\u00e7\u00e3o", "A cota\u00e7\u00e3o ser\u00e1 apagada para todos e n\u00e3o d\u00e1 para desfazer.", function () {
+      gravar(ler().filter(function (x) { return !(x && x.id === id); }));
+      if (_selId === id) _selId = null;
+      render();
+      toast("ok", "\ud83d\uddd1\ufe0f Cota\u00e7\u00e3o exclu\u00edda", "");
+    });
+  }
+
+  /* ---------- render ---------- */
+  function itensVisiveis(s) {
+    var perfil = perfilDe(s);
+    var uid = uidDe(s);
+    return ler().filter(function (c) {
+      if (!c || !c.id) return false;
+      if (perfil === "gestor") return String(c.solicitante_id || "") === uid;
+      if (perfil === "piloto") return (Array.isArray(c.oculto_para) ? c.oculto_para.map(String) : []).indexOf(uid) === -1;
+      return true;
+    }).sort(function (a, b) { return String(b.criado_em || "").localeCompare(String(a.criado_em || "")); });
+  }
+
+  function cardHtml(c, idx, perfil, uid) {
+    var r = c.resposta || null;
+    var icao = [c.origem_icao, c.destino_icao].filter(Boolean).join(" \u00b7 ");
+    var fuso = fusoTexto(c.origem_icao, c.destino_icao);
+    var podeResp = (perfil === "piloto" || perfil === "admin") && !r;
+    var podeDel = (perfil === "piloto") || perfil === "admin" || (perfil === "gestor" && String(c.solicitante_id || "") === uid);
+    var rotuloDel = perfil === "piloto" ? "Remover" : "Excluir";
+
+    return ''
+      + '<article class="cot-card' + (idx > 0 ? " is-old" : "") + '">'
+      +   '<div class="cot-card__top">'
+      +     "<div>"
+      +       '<div class="cot-rota">' + esc(c.origem_label || c.origem_icao || "\u2014") + " \u2192 " + esc(c.destino_label || c.destino_icao || "\u2014")
+      +         (icao ? "<small>" + esc(icao) + "</small>" : "")
+      +       "</div>"
+      +     "</div>"
+      +     '<span class="cot-badge ' + (r ? "cot-badge--ok" : "cot-badge--pend") + '">' + (r ? "Respondida" : "Aguardando atualiza\u00e7\u00e3o") + "</span>"
+      +   "</div>"
+      +   '<div class="cot-grid">'
+      +     '<div class="cot-kv">Ida<b>' + fmtData(c.data_ida) + (c.hora_ida ? " \u00b7 " + esc(c.hora_ida) : "") + "</b></div>"
+      +     '<div class="cot-kv">Volta<b>' + (c.data_volta ? fmtData(c.data_volta) + (c.hora_volta ? " \u00b7 " + esc(c.hora_volta) : "") : "\u2014") + "</b></div>"
+      +     '<div class="cot-kv">Passageiros<b>' + esc(c.pax || 1) + "</b></div>"
+      +     '<div class="cot-kv">Solicitante<b>' + esc(c.solicitante_nome || "\u2014") + "</b></div>"
+      +   "</div>"
+      +   (fuso ? '<div class="cot-fuso">' + esc(fuso) + "</div>" : "")
+      +   (c.obs ? '<div class="cot-kv cot-kv--txt" style="margin-top:10px">Observa\u00e7\u00f5es<b>' + esc(c.obs) + "</b></div>" : "")
+      +   '<div class="cot-valor"><span>Valor estimado</span><strong>' + (r ? money(r.valor) : "Aguardando atualiza\u00e7\u00e3o") + "</strong>"
+      +     (r && r.validade ? "<span>v\u00e1lida at\u00e9 " + fmtData(r.validade) + "</span>" : "") + "</div>"
+      +   (r ? '<div class="cot-kv cot-kv--txt" style="margin-top:10px">Respondido por<b>' + esc(r.piloto_nome || "\u2014") + (r.respondido_em ? " \u00b7 " + fmtQuando(r.respondido_em) : "") + "</b></div>" : "")
+      +   (r && r.obs ? '<div class="cot-kv cot-kv--txt" style="margin-top:6px">Observa\u00e7\u00e3o do piloto<b>' + esc(r.obs) + "</b></div>" : "")
+      +   '<div class="cot-actions">'
+      +     '<span class="cot-kv" style="margin-right:auto">' + fmtQuando(c.criado_em) + "</span>"
+      +     (podeResp ? '<button type="button" class="btn" data-cot-resp="' + esc(c.id) + '">Responder</button>' : "")
+      +     (podeDel ? '<button type="button" class="btn btn--secondary" data-cot-del="' + esc(c.id) + '">' + rotuloDel + "</button>" : "")
+      +   "</div>"
+      + "</article>";
+  }
+
+  function renderForm(s) {
+    var box = g("cotColForm");
+    if (!box) return;
+    var perfil = perfilDe(s);
+    var podeCriar = (perfil === "gestor" || perfil === "admin");
+    var podeResp = (perfil === "piloto" || perfil === "admin");
+    var snap = _limparForm ? null : snapshot();
+    _limparForm = false;
+    var html = "";
+    if (podeCriar) html += formNovaHtml();
+    if (podeResp) html += formRespHtml();
+    if (!html) html = '<div class="cot-box"><p class="hint" style="margin:0">Seu perfil n\u00e3o solicita nem responde cota\u00e7\u00f5es.</p></div>';
+    box.innerHTML = html;
+    if (podeCriar) { wireNova(); restore(snap); atualizarFuso(); }
+    if (podeResp) wireResp();
+  }
+
+  function renderLista(s) {
+    var box = g("cotColLista");
+    if (!box) return;
+    var perfil = perfilDe(s);
+    var uid = uidDe(s);
+    var itens = itensVisiveis(s);
+    var topo = g("cotResumoTopo");
+    var pend = itens.filter(function (c) { return !c.resposta; }).length;
+    if (topo) {
+      topo.textContent = !itens.length ? "" : (pend ? pend + (pend === 1 ? " cota\u00e7\u00e3o aguardando" : " cota\u00e7\u00f5es aguardando") : itens.length + (itens.length === 1 ? " cota\u00e7\u00e3o" : " cota\u00e7\u00f5es"));
+    }
+    if (!itens.length) {
+      box.innerHTML = '<div class="cot-box"><p class="hint" style="margin:0;text-align:center;padding:10px">'
+        + (perfil === "gestor" ? "Voc\u00ea ainda n\u00e3o solicitou nenhuma cota\u00e7\u00e3o." : "Nenhuma cota\u00e7\u00e3o por aqui.")
+        + "</p></div>";
+      return;
+    }
+    box.innerHTML = itens.map(function (c, i) { return cardHtml(c, i, perfil, uid); }).join("");
+  }
+
+  function wireLista() {
+    if (_wired) return;
+    var col = g("cotColLista");
+    if (!col) return;
+    _wired = true;
+    col.addEventListener("click", function (e) {
+      var bResp = e.target.closest("[data-cot-resp]");
+      if (bResp) {
+        _selId = bResp.getAttribute("data-cot-resp");
+        render();
+        var box = g("cotColForm");
+        if (box && box.scrollIntoView) box.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        return;
+      }
+      var bDel = e.target.closest("[data-cot-del]");
+      if (bDel) { excluir(bDel.getAttribute("data-cot-del")); return; }
+    });
+  }
+
+  function render() {
+    var s = sessao();
+    if (!s) return;
+    wireLista();
+    renderForm(s);
+    renderLista(s);
+  }
+
+  return { render: render, ler: ler };
 })();
 </script>
 </body>
