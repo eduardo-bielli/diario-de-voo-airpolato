@@ -4179,6 +4179,8 @@ body.is-booting .app {
 .cot-form-2--tight{grid-template-columns:104px 1fr}
 @media (max-width:560px){.cot-form-2{grid-template-columns:1fr}.cot-form-2--tight{grid-template-columns:1fr}}
 .cot-fuso{display:block;font-size:10px;color:var(--muted);margin-top:5px;line-height:1.45;text-transform:none;letter-spacing:0}
+#cotOrigem,#cotDestino{text-transform:uppercase}
+#cotOrigem::placeholder,#cotDestino::placeholder{text-transform:none}
 .cot-card{border:1px solid var(--line);border-radius:12px;padding:14px;background:var(--panel);transition:opacity .18s}
 .cot-card+.cot-card{margin-top:10px}
 .cot-card.is-old{opacity:.5}
@@ -34566,6 +34568,9 @@ window.CotacaoPage = (function () {
     console.log("[cotacao] " + tipo + " — " + titulo + ": " + msg);
   }
   function sessao() { return (typeof Session !== "undefined" && Session.get) ? Session.get() : null; }
+  function souPiloto() {
+    try { return !!(typeof Session !== "undefined" && Session.isPiloto && Session.isPiloto()); } catch (e) { return false; }
+  }
   function perfilDe(s) { return (s && s.perfil) || ""; }
   function uidDe(u) { return u ? String(u.id || "") : ""; }
 
@@ -34610,7 +34615,7 @@ window.CotacaoPage = (function () {
 
   function g(id) { return document.getElementById(id); }
   function val(id) { var el = g(id); return el ? (el.value || "").trim() : ""; }
-  function textoLocal(inp) { return inp ? String(inp.value || "").trim() : ""; }
+  function textoLocal(inp) { return inp ? String(inp.value || "").trim().toUpperCase() : ""; }
   function icaoDe(inp) {
     if (!inp) return "";
     if (inp.dataset && inp.dataset.selected) return String(inp.dataset.selected).toUpperCase();
@@ -34927,7 +34932,7 @@ window.CotacaoPage = (function () {
     var r = c.resposta || null;
     var icao = [c.origem_icao, c.destino_icao].filter(Boolean).join(" \u00b7 ");
     var fuso = fusoTexto(c.origem_icao, c.destino_icao);
-    var podeResp = (perfil === "piloto" || perfil === "admin") && !r;
+    var podeResp = souPiloto() && !r;
     var podeDel = (perfil === "piloto") || perfil === "admin" || (perfil === "gestor" && String(c.solicitante_id || "") === uid);
     var rotuloDel = perfil === "piloto" ? "Remover" : "Excluir";
 
@@ -34966,7 +34971,7 @@ window.CotacaoPage = (function () {
     if (!box) return;
     var perfil = perfilDe(s);
     var podeCriar = (perfil === "gestor" || perfil === "admin");
-    var podeResp = (perfil === "piloto" || perfil === "admin");
+    var podeResp = souPiloto();
     var snap = _limparForm ? null : snapshot();
     _limparForm = false;
     var html = "";
