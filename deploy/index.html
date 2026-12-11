@@ -5494,7 +5494,7 @@ body.is-booting .app {
 </div></div>
 
 <p class="hint">As configurações são salvas localmente nesta versão.</p>
-<div class="dialog__actions"><button class="btn btn--ghost" data-action="reset-colors">↺ Restaurar tema escuro</button><button class="btn btn--secondary" data-action="close-modal" data-modal="settingsModal">Fechar</button><button class="btn" data-action="save-settings">Salvar</button></div>
+<div class="dialog__actions"><button class="btn btn--ghost" data-action="reset-colors">↺ Restaurar tema escuro</button><button class="btn btn--secondary" data-action="close-modal" data-modal="settingsModal">Fechar</button><button class="btn" id="btnSalvarAparencia" data-action="save-settings">Salvar</button></div>
 </div></div>
 <script src="config.js"></script>
 
@@ -7453,11 +7453,13 @@ window.EmailRoteiro = (() => {
      opts.cor1/cor2 permitem usar as cores do e-mail em vez das do relatório. */
   async function montarEmpresa(opts) {
       const o = opts || {};
-      /* A logo fica em dv.settings.v3.logo (não em dv_company_logo) */
+      /* A logo fica em dv.settings.v3.logo (base64/offline) e dv.settings.v3.logo_url (Storage) */
       let _logoDataUrl = "";
+      let _logoUrlSalva = "";
       try {
         const _st = JSON.parse(localStorage.getItem("dv.settings.v3") || "{}");
         _logoDataUrl = _st.logo || localStorage.getItem("dv_company_logo") || "";
+        _logoUrlSalva = _st.logo_url || "";
       } catch(e) {
         _logoDataUrl = localStorage.getItem("dv_company_logo") || "";
       }
@@ -7483,7 +7485,8 @@ window.EmailRoteiro = (() => {
         logo: "",                              /* deprecated: usamos logo_url + logo_mime/logo_b64 */
         logo_mime: _logoMime,
         logo_b64: _logoB64,                    /* fallback: usado se logo_url não responder */
-        logo_url: /^https:\/\//i.test(_logoDataUrl) ? _logoDataUrl : "",
+        /* URL pública tem prioridade (e-mail leve); base64 vira reserva */
+        logo_url: /^https:\/\//i.test(_logoUrlSalva) ? _logoUrlSalva : (/^https:\/\//i.test(_logoDataUrl) ? _logoDataUrl : ""),
         cor1: o.cor1 || localStorage.getItem("dv_report_color1") || "#1e293b",
         cor2: o.cor2 || localStorage.getItem("dv_report_color2") || "#38a8ff"
       };
@@ -8642,7 +8645,17 @@ const Theme = (() => {
       next.customColors = c;
     }
     const f = document.getElementById("setCompanyLogo")?.files?.[0];
-    if (f) next.logo = await fileToDataURL(f);
+    if (f) {
+      const btn = document.getElementById("btnSalvarAparencia");
+      const rotulo = btn ? btn.textContent : "";
+      if (btn) { btn.disabled = true; btn.textContent = "Enviando logo…"; }
+      try {
+        next.logo = await fileToDataURL(f);
+        next.logo_url = await uploadLogoStorage(f);   /* "" se falhar → e-mail cai no base64 */
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = rotulo; }
+      }
+    }
     
     const ff = document.getElementById("setCompanyFavicon")?.files?.[0];
     if (ff) next.favicon = await fileToDataURL(ff);
@@ -8668,6 +8681,24 @@ const Theme = (() => {
   }
   function fileToDataURL(file) {
     return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
+  }
+
+  /* Sobe a logo no bucket público "imagens" e devolve a URL.
+     Os e-mails usam essa URL (leve); o base64 fica como reserva/offline. */
+  async function uploadLogoStorage(file) {
+    try {
+      const sb = (typeof getSupabase === "function") ? getSupabase() : null;
+      if (!sb || !sb.storage) return "";
+      const ext = (String(file.name || "").split(".").pop() || "png").toLowerCase();
+      const nome = "logo-empresa-" + Date.now() + "." + ext;
+      const up = await sb.storage.from("imagens").upload(nome, file, { upsert: true, cacheControl: "3600" });
+      if (up && up.error) throw up.error;
+      const { data } = sb.storage.from("imagens").getPublicUrl(nome);
+      return (data && data.publicUrl) || "";
+    } catch (e) {
+      console.warn("[Aparencia] upload da logo falhou (o e-mail segue com o base64):", e && e.message);
+      return "";
+    }
   }
   function openModal() {
     const g = (id) => document.getElementById(id);
