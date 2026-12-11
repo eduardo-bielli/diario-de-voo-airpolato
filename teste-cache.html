@@ -4186,7 +4186,8 @@ body.is-booting .app {
 .cot-card.is-old{opacity:.5}
 .cot-card.is-old:hover{opacity:1}
 .cot-card__top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap}
-.cot-rota{font-size:14px;font-weight:800;color:var(--text);line-height:1.3}
+.cot-card__top>div{min-width:0;flex:1 1 auto}
+.cot-rota{font-size:14px;font-weight:800;color:var(--text);line-height:1.3;overflow-wrap:anywhere}
 .cot-rota small{display:block;font-size:10px;font-weight:700;color:var(--muted);letter-spacing:.05em;margin-top:3px}
 .cot-badge{font-size:9px;font-weight:800;text-transform:uppercase;letter-spacing:.05em;padding:4px 9px;border-radius:999px;white-space:nowrap}
 .cot-badge--pend{background:rgba(245,158,11,.18);color:#fbbf24;border:1px solid rgba(245,158,11,.45)}
@@ -4200,7 +4201,7 @@ body.is-booting .app {
 .cot-valor span{font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
 .cot-actions{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;align-items:center}
 .cot-actions .btn{font-size:12px;padding:7px 12px}
-.cot-resumo{border:1px dashed var(--line);border-radius:10px;padding:10px 12px;font-size:12px;line-height:1.55;color:var(--text);word-break:break-word}
+.cot-resumo{border:1px dashed var(--line);border-radius:10px;padding:10px 12px;font-size:12px;line-height:1.55;color:var(--text);word-break:break-word;overflow-wrap:anywhere}
 .cot-confirm{display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:100000;align-items:center;justify-content:center;padding:20px}
 .cot-confirm.is-open{display:flex}
 .cot-confirm__box{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:20px;max-width:430px;width:100%;box-shadow:0 20px 50px rgba(0,0,0,.45);box-sizing:border-box}
@@ -5800,6 +5801,19 @@ const Autocomplete = (() => {
     if (!input || !dropdown) return null;
     /* keepTyped: mantém no campo o texto digitado (a linha secundária mostra ICAO/cidade) */
     const keepTyped = !!(opts && opts.keepTyped);
+    /* Normaliza p/ comparar sem acento/caixa: "jundia" -> "JUNDIA" */
+    const semAcento = (v) => String(v == null ? "" : v).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().trim();
+    /* Se o que o usuário digitou é o começo do nome/cidade, completa o resto
+       ("jundia" -> "JUNDIAÍ"), evitando rótulo cortado no histórico. */
+    function expandirRotulo(digitado, a) {
+      const d = semAcento(digitado);
+      if (!d) return a.cidade || a.nome || a.icao;
+      const cidade = String(a.cidade || "");
+      const nome = String(a.nome || "");
+      if (cidade && semAcento(cidade).startsWith(d)) return cidade;
+      if (nome && semAcento(nome).startsWith(d)) return nome;
+      return digitado;
+    }
     let highlighted = -1;
     let justSelected = false;
     function render(items) {
@@ -5823,7 +5837,7 @@ const Autocomplete = (() => {
       if (!a) return;
       if (keepTyped) {
         const digitado = String(input.value || "").trim();
-        input.value = digitado || a.cidade || a.nome || a.icao;
+        input.value = expandirRotulo(digitado, a);
         if (secondary) secondary.textContent = a.icao + " · " + a.cidade + (a.uf ? " · "+a.uf : "") + (a.nome ? " — "+trunc(a.nome,50) : "");
       } else {
         input.value = a.icao;
@@ -34582,6 +34596,38 @@ window.CotacaoPage = (function () {
   }
   function gravar(arr) { localStorage.setItem(KEY, JSON.stringify(arr)); }
 
+  /* Corrige rótulos salvos com texto parcial ("JUNDIA" -> "JUNDIAÍ"). Roda uma vez. */
+  function normalizarLegado() {
+    var FLAG = "dv.cotacoes.norm1";
+    try { if (localStorage.getItem(FLAG) === "1") return; } catch (e) { return; }
+    try {
+      var norm = function (v) { return String(v == null ? "" : v).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().trim(); };
+      var expandir = function (rotulo, icao) {
+        if (!rotulo || !icao) return rotulo;
+        if (typeof Aero === "undefined" || !Aero.byIcao) return rotulo;
+        var a = Aero.byIcao(icao);
+        if (!a) return rotulo;
+        var d = norm(rotulo);
+        if (!d) return rotulo;
+        var cidade = String(a.cidade || "");
+        var nome = String(a.nome || "");
+        if (cidade && norm(cidade).startsWith(d)) return cidade;
+        if (nome && norm(nome).startsWith(d)) return nome;
+        return rotulo;
+      };
+      var arr = ler(), mudou = false;
+      arr.forEach(function (c) {
+        if (!c) return;
+        var o = expandir(c.origem_label, c.origem_icao);
+        var dd = expandir(c.destino_label, c.destino_icao);
+        if (o !== c.origem_label) { c.origem_label = o; mudou = true; }
+        if (dd !== c.destino_label) { c.destino_label = dd; mudou = true; }
+      });
+      if (mudou) { gravar(arr); console.info("[cotacao] rotulos antigos normalizados"); }
+      localStorage.setItem(FLAG, "1");
+    } catch (e) { console.warn("[cotacao] normalizacao falhou:", e); }
+  }
+
   function fmtData(iso) {
     if (!iso) return "";
     var p = String(iso).slice(0, 10).split("-");
@@ -35025,6 +35071,7 @@ window.CotacaoPage = (function () {
   function render() {
     var s = sessao();
     if (!s) return;
+    normalizarLegado();
     wireLista();
     renderForm(s);
     renderLista(s);
