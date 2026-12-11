@@ -49,7 +49,7 @@ Deno.serve(async (req) => {
     return json({ ok: true, versao: 2, tipos: ["novo", "atualizacao", "novo_passageiro", "cancelamento"] });
   }
 
-  const { tipo = "novo", empresa = {}, voo = {}, destinatarios = [], mudancas = [] } = body || {};
+  const { tipo = "novo", empresa = {}, voo = {}, destinatarios = [], mudancas = [], corHeaderEmail: corHeaderEmailParam = null, corTextoEmail: corTextoEmailParam = null } = body || {};
   if (!voo || !Array.isArray(destinatarios) || !destinatarios.length) {
     return json({ error: "Faltam dados (voo ou destinatarios)" }, 400);
   }
@@ -82,7 +82,7 @@ Deno.serve(async (req) => {
   for (const dest of destinatarios) {
     if (!dest.email || !dest.email.includes("@")) { falhas++; continue; }
     try {
-      const html = montarHTML({ tipo, empresa, voo, mudancas, dest });
+      const html = montarHTML({ tipo, empresa, voo, mudancas, dest, corHeaderEmail: corHeaderEmailParam, corTextoEmail: corTextoEmailParam });
       const assunto = montarAssunto({ voo, dest, tipo });
       const htmlPessoal = html.replace(/__NOME_DEST__/g, escHtml(dest.nome || ""));
 
@@ -378,14 +378,14 @@ function getContrastColor(hex) {
   return (yiq >= 128) ? '#111827' : '#ffffff';
 }
 
-function montarHTML({ tipo, empresa, voo, mudancas, dest }) {
+function montarHTML({ tipo, empresa, voo, mudancas, dest, corHeaderEmail: corHeaderEmailParam, corTextoEmail: corTextoEmailParam }) {
   const cor1 = empresa.cor1 || "#1e293b";
   const cor2 = empresa.cor2 || "#38a8ff";
-  const corHeaderEmail = empresa.corHeaderEmail || "#1e293b";
-  const corSegmentosEmail = empresa.corSegmentosEmail || cor2;
-  const textSegColor = getContrastColor(corSegmentosEmail);
+  /* Cores do e-mail vêm da Aparência (topo do body); empresa.cor* segue aceito por compatibilidade */
+  const corHeaderEmail = empresa.corHeaderEmail || corHeaderEmailParam || "#1e293b";
+  const corTextoEmail  = empresa.corTextoEmail  || corTextoEmailParam  || getContrastColor(corHeaderEmail);
+  const textSegColor = corTextoEmail;
   const cor1Header = corHeaderEmail;
-  /* Cor do header: 45% mais escura que a cor primária — destaca a logo */
   
   const nomeEmp = empresa.nome || "Air Polato";
   const paraPiloto = isPiloto(dest);
@@ -464,7 +464,7 @@ function montarHTML({ tipo, empresa, voo, mudancas, dest }) {
       <table role="presentation" width="620" cellpadding="0" cellspacing="0" style="max-width:620px;background:#ffffff;border-radius:14px;overflow:hidden;box-shadow:0 6px 24px ${hexToRgba(cor1Header, .15)}">
 
         <!-- HEADER (mais escuro pra destacar a logo) -->
-        <tr><td bgcolor="${corHeaderEmail}" style="background:${corSegmentosEmail}; color:${textSegColor};padding:26px 32px">
+        <tr><td bgcolor="${corHeaderEmail}" style="background:${corHeaderEmail}; color:${corTextoEmail};padding:26px 32px">
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
             <tr>
               <td style="vertical-align:middle">${marcaHTML}</td>

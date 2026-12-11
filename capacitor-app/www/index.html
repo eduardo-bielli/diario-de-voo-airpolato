@@ -7544,9 +7544,9 @@ window.EmailRoteiro = (() => {
     if (!destinatarios.length) throw new Error("Este voo não tem destinatários de roteiro.");
     if (!(await suportaCancelamento())) throw new Error("A função de e-mail publicada ainda não envia aviso de cancelamento.");
     const sb = getSupabase();
-    const { empresa, voo } = await _montarEnvio(ev);
+    const { empresa, voo, corHeaderEmail, corTextoEmail } = await _montarEnvio(ev);
     const resp = await sb.functions.invoke("send-flight-email", {
-      body: { tipo: "cancelamento", empresa, voo, destinatarios, mudancas: [] }
+      body: { tipo: "cancelamento", empresa, voo, destinatarios, mudancas: [], corHeaderEmail, corTextoEmail }
     });
     if (resp.error) throw new Error(resp.error.message || "Falha na função");
     if (resp.data && resp.data.ok === false) throw new Error(resp.data.erro || "Nenhum e-mail enviado");
