@@ -31112,7 +31112,6 @@ document.addEventListener("DOMContentLoaded", function() {
    ============================================================ */
 window.RelogioServidor = (function() {
     const KEY = "dv.relogio.offset.v1";
-    const INTERVALO_MS = 60 * 60 * 1000; /* ressincroniza no máximo 1x por hora */
     let offsetMs = 0;
     let sincronizadoEm = 0;
     try {
@@ -31126,6 +31125,14 @@ window.RelogioServidor = (function() {
     function ano() { return agora().getFullYear(); }
     function offset() { return offsetMs; }
     function idadeMs() { return sincronizadoEm ? (Date.now() - sincronizadoEm) : Infinity; }
+
+    /* Já sincronizou hoje? (1 requisição por dia, no máximo) */
+    function _sincronizouHoje() {
+        if (!sincronizadoEm) return false;
+        const a = new Date(sincronizadoEm);
+        const b = new Date();
+        return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+    }
 
     /* 1ª opção: RPC no Supabase (funciona no site e no app)
        SQL: create function public.agora_servidor() returns timestamptz
@@ -31181,8 +31188,12 @@ window.RelogioServidor = (function() {
     }
 
     async function sincronizar(forcar) {
-        if (!forcar && idadeMs() < INTERVALO_MS) return true;
-        const medicao = (await _horaViaRpc()) || (await _horaViaCabecalho());
+        if (!forcar && _sincronizouHoje()) return true;
+        /* no site o header do próprio domínio é mais barato; no app não existe, então vai de RPC */
+        const nativo = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === "function" && window.Capacitor.isNativePlatform());
+        const medicao = nativo
+            ? ((await _horaViaRpc()) || (await _horaViaCabecalho()))
+            : ((await _horaViaCabecalho()) || (await _horaViaRpc()));
         if (!medicao) return false;
         const novo = Math.round(medicao.servidorMs - medicao.meioMs);
         if (!isFinite(novo) || Math.abs(novo) > 365 * 24 * 3600 * 1000) return false;
@@ -31306,11 +31317,19 @@ window.forcarHorasAnoNoCampo = function() {
         try { if (typeof Aircraft !== "undefined" && Aircraft.render) Aircraft.render(); } catch(e) {}
         try { if (window.InicioPage && window.InicioPage.render) window.InicioPage.render(); } catch(e) {}
     };
-    window.RelogioServidor.sincronizar().then(function(ok) {
-        if (!ok) return;
-        if (window.anoCorrente() !== anoAntes) redesenhar();
-        console.log("[RelogioServidor] ano de referência:", window.anoCorrente(), "· offset:", Math.round(window.RelogioServidor.offset() / 1000) + "s");
-    }).catch(function(){});
+    const verificar = function() {
+        const antes = window.anoCorrente();
+        window.RelogioServidor.sincronizar().then(function(ok) {
+            if (!ok) return;
+            if (window.anoCorrente() !== antes) redesenhar();
+            console.log("[RelogioServidor] ano de referência:", window.anoCorrente(), "· offset:", Math.round(window.RelogioServidor.offset() / 1000) + "s");
+        }).catch(function(){});
+    };
+    verificar();
+    /* app aberto de um dia para o outro: revalida ao voltar para a tela (segue 1x/dia) */
+    document.addEventListener("visibilitychange", function() {
+        if (document.visibilityState === "visible") verificar();
+    });
 })();
 </script>
 
