@@ -34662,6 +34662,58 @@ window.CotacaoPage = (function () {
     return "Destino em UTC" + sinal + Math.abs(off) + " \u00b7 " + rel;
   }
 
+  /* ---------- e-mail (fire-and-forget: nunca bloqueia a cotação) ---------- */
+  function usuarioPorId(id) {
+    var lista = (typeof Users !== "undefined" && Users.get) ? Users.get() : [];
+    for (var i = 0; i < lista.length; i++) {
+      if (lista[i] && String(lista[i].id) === String(id)) return lista[i];
+    }
+    return null;
+  }
+  function pilotosParaAviso(cot) {
+    var lista = (typeof Users !== "undefined" && Users.get) ? Users.get() : [];
+    return lista.filter(function (u) {
+      if (!u || !u.email || u.ativo === false) return false;
+      if (String(u.id) === String(cot.solicitante_id)) return false;
+      return u.perfil === "piloto" || u.tambem_e_piloto === true;
+    }).map(function (u) { return { email: u.email, nome: u.nome || "" }; });
+  }
+  function destinosEmail(tipo, cot) {
+    if (tipo === "nova") return pilotosParaAviso(cot);
+    var u = usuarioPorId(cot.solicitante_id);
+    return (u && u.email) ? [{ email: u.email, nome: u.nome || "" }] : [];
+  }
+  function empresaEmail() {
+    var st = {};
+    try { st = JSON.parse(localStorage.getItem("dv.settings.v3") || "{}"); } catch (e) {}
+    var logo = st.logo || localStorage.getItem("dv_company_logo") || "";
+    return {
+      nome: localStorage.getItem("dv_company_name") || (window.APP_CONFIG && window.APP_CONFIG.APP_NAME) || "Air Polato",
+      logo_url: /^https:\/\//i.test(logo) ? logo : "",
+      cor1: localStorage.getItem("dv_email_header_color") || "#1e293b"
+    };
+  }
+  function linkCotacao() {
+    try {
+      return location.origin + location.pathname.replace(/[^/]*$/, "") + "#/cotacao";
+    } catch (e) { return ""; }
+  }
+  async function enviarEmail(tipo, cot) {
+    try {
+      var sb = (typeof getSupabase === "function") ? getSupabase() : null;
+      if (!sb || !sb.functions || !cot) return;
+      var dests = destinosEmail(tipo, cot);
+      if (!dests.length) return;
+      var r = await sb.functions.invoke("send-cotacao-email", {
+        body: { tipo: tipo, cotacao: cot, empresa: empresaEmail(), destinatarios: dests, link: linkCotacao() }
+      });
+      if (r && r.error) console.warn("[cotacao] email nao enviado:", r.error.message || r.error);
+      else if (r && r.data && r.data.ok === false) console.warn("[cotacao] email com falhas:", r.data);
+    } catch (e) {
+      console.warn("[cotacao] email falhou:", e && e.message);
+    }
+  }
+
   function g(id) { return document.getElementById(id); }
   function val(id) { var el = g(id); return el ? (el.value || "").trim() : ""; }
   function textoLocal(inp) { return inp ? String(inp.value || "").trim().toUpperCase() : ""; }
@@ -34899,6 +34951,7 @@ window.CotacaoPage = (function () {
     _limparForm = true;
     render();
     toast("ok", "\u2705 Cota\u00e7\u00e3o enviada", "Aguardando resposta dos pilotos.");
+    enviarEmail("nova", nova);
   }
 
   function responder() {
@@ -34933,6 +34986,7 @@ window.CotacaoPage = (function () {
     _selId = null;
     render();
     toast("ok", "\u2705 Resposta enviada", "O solicitante j\u00e1 pode ver o valor estimado.");
+    enviarEmail("resposta", arr[i]);
   }
 
   function excluir(id) {
