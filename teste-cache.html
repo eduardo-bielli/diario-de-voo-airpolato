@@ -7449,6 +7449,110 @@ window.EmailRoteiro = (() => {
     if (el) el.textContent = n;
   }
 
+  /* Monta o payload (empresa + voo + cores) usado em qualquer envio de e-mail do voo */
+  async function _montarEnvio(ev) {
+      /* A logo fica em dv.settings.v3.logo (não em dv_company_logo) */
+      let _logoDataUrl = "";
+      try {
+        const _st = JSON.parse(localStorage.getItem("dv.settings.v3") || "{}");
+        _logoDataUrl = _st.logo || localStorage.getItem("dv_company_logo") || "";
+      } catch(e) {
+        _logoDataUrl = localStorage.getItem("dv_company_logo") || "";
+      }
+      let _logoMime = "", _logoB64 = "";
+      if (_logoDataUrl.startsWith("data:image")) {
+        const m = _logoDataUrl.match(/^data:(image\/[^;]+);base64,(.+)$/);
+        if (m) { _logoMime = m[1]; _logoB64 = m[2]; }
+      } else if (_logoDataUrl.startsWith("http")) {
+        // Se for URL do Supabase Storage, baixa e converte para Base64
+        try {
+          const resp = await fetch(_logoDataUrl);
+          const blob = await resp.blob();
+          _logoB64 = await new Promise((resolve) => {
+            const reader = new FileReader();
+            reader.onloadend = () => resolve(reader.result.split(',')[1]);
+            reader.readAsDataURL(blob);
+          });
+          _logoMime = blob.type;
+        } catch(e) { console.warn("Erro ao baixar logo para o e-mail:", e); }
+      }
+      const empresa = {
+        nome: localStorage.getItem("dv_company_name") || window.APP_CONFIG.APP_NAME || "Air Polato",
+        logo: "",                              /* deprecated: usamos logo_url + logo_mime/logo_b64 */
+        logo_mime: _logoMime,
+        logo_b64: _logoB64,                    /* fallback: usado se logo_url não responder */
+        logo_url: /^https:\/\//i.test(_logoDataUrl) ? _logoDataUrl : "",
+        cor1: localStorage.getItem("dv_report_color1") || "#1e293b",
+        cor2: localStorage.getItem("dv_report_color2") || "#38a8ff"
+      };
+      const voo = {
+        ...ev,
+        trechos: (ev.trechos || []).map(t => ({
+          ...t,
+          origem_local:  _resolverLocal(t.origem),
+          destino_local: _resolverLocal(t.destino)
+        })),
+        _p1_nome: (Users.get().find(u => String(u.id) === String(ev.piloto_p1)) || {}).nome || null,
+        _p2_nome: (Users.get().find(u => String(u.id) === String(ev.piloto_p2)) || {}).nome || null,
+        _sol_nome: (typeof Solicitantes !== "undefined" && Solicitantes.nomeDe) ? Solicitantes.nomeDe(ev.solicitante_id) : null,
+        _passageiros_nomes: (function(){
+          const ids = new Set();
+          (ev.trechos || []).forEach(t => (t.passageiros_ids || []).forEach(id => ids.add(id)));
+          return Array.from(ids).map(id => (Passengers.get().find(p => String(p.id) === String(id)) || {}).nome).filter(Boolean);
+        })()
+      };
+      // Cores do E-mail (lidas da Aparência)
+      const corHeaderEmail = localStorage.getItem("dv_email_header_color") || "#1e293b";
+      const corTextoEmail = localStorage.getItem("dv_email_text_color") || "#ffffff";
+      return { empresa, voo, corHeaderEmail, corTextoEmail };
+  }
+
+  /* A função publicada só entende "cancelamento" a partir da v2 — pergunta antes.
+     Só guarda o resultado quando a resposta é conclusiva (falha de rede pode ser temporária). */
+  let _capCancelamento = null;
+  async function suportaCancelamento() {
+    if (_capCancelamento !== null) return _capCancelamento;
+    try {
+      const sb = getSupabase();
+      if (!sb) return false;
+      const r = await sb.functions.invoke("send-flight-email", { body: { ping: true } });
+      if (!r || r.error || !r.data || !Array.isArray(r.data.tipos)) return false;
+      return (_capCancelamento = r.data.tipos.indexOf("cancelamento") >= 0);
+    } catch (e) {
+      console.warn("[EmailRoteiro] probe de cancelamento falhou:", e && e.message);
+      return false;
+    }
+  }
+
+  /* Diz se o voo já teve roteiro enviado (e para quem) — base do aviso de cancelamento */
+  function destinatariosDoRoteiro(ev) {
+    const para = Array.isArray(ev && ev.roteiro_enviado_para) ? ev.roteiro_enviado_para.filter(Boolean) : [];
+    if (!ev || !ev.roteiro_enviado_em || !para.length) return [];
+    const conhecidos = _coletarDestinatarios(ev);
+    const vistos = new Set();
+    return para.map(email => {
+      const norm = String(email).trim().toLowerCase();
+      if (!norm || !norm.includes("@") || vistos.has(norm)) return null;
+      vistos.add(norm);
+      return conhecidos.find(d => d.email === norm) || { nome: "", email: norm, tipo: "solicitante" };
+    }).filter(Boolean);
+  }
+
+  /* Avisa por e-mail que o voo foi cancelado, só para quem já tinha recebido o roteiro */
+  async function avisarCancelamento(ev) {
+    const destinatarios = destinatariosDoRoteiro(ev);
+    if (!destinatarios.length) throw new Error("Este voo não tem destinatários de roteiro.");
+    if (!(await suportaCancelamento())) throw new Error("A função de e-mail publicada ainda não envia aviso de cancelamento.");
+    const sb = getSupabase();
+    const { empresa, voo } = await _montarEnvio(ev);
+    const resp = await sb.functions.invoke("send-flight-email", {
+      body: { tipo: "cancelamento", empresa, voo, destinatarios, mudancas: [] }
+    });
+    if (resp.error) throw new Error(resp.error.message || "Falha na função");
+    if (resp.data && resp.data.ok === false) throw new Error(resp.data.erro || "Nenhum e-mail enviado");
+    return resp.data?.enviados || destinatarios.length;
+  }
+
   async function enviar() {
     const g = (id) => document.getElementById(id);
     // Busca o evento direto do cache local (que é atualizado na hora) para não pegar versão stale em memória
@@ -7513,59 +7617,7 @@ window.EmailRoteiro = (() => {
 
     try {
       const sb = getSupabase();
-      /* A logo fica em dv.settings.v3.logo (não em dv_company_logo) */
-      let _logoDataUrl = "";
-      try {
-        const _st = JSON.parse(localStorage.getItem("dv.settings.v3") || "{}");
-        _logoDataUrl = _st.logo || localStorage.getItem("dv_company_logo") || "";
-      } catch(e) {
-        _logoDataUrl = localStorage.getItem("dv_company_logo") || "";
-      }
-      let _logoMime = "", _logoB64 = "";
-      if (_logoDataUrl.startsWith("data:image")) {
-        const m = _logoDataUrl.match(/^data:(image\/[^;]+);base64,(.+)$/);
-        if (m) { _logoMime = m[1]; _logoB64 = m[2]; }
-      } else if (_logoDataUrl.startsWith("http")) {
-        // Se for URL do Supabase Storage, baixa e converte para Base64
-        try {
-          const resp = await fetch(_logoDataUrl);
-          const blob = await resp.blob();
-          _logoB64 = await new Promise((resolve) => {
-            const reader = new FileReader();
-            reader.onloadend = () => resolve(reader.result.split(',')[1]);
-            reader.readAsDataURL(blob);
-          });
-          _logoMime = blob.type;
-        } catch(e) { console.warn("Erro ao baixar logo para o e-mail:", e); }
-      }
-      const empresa = {
-        nome: localStorage.getItem("dv_company_name") || window.APP_CONFIG.APP_NAME || "Air Polato",
-        logo: "",                              /* deprecated: usamos logo_url + logo_mime/logo_b64 */
-        logo_mime: _logoMime,
-        logo_b64: _logoB64,                    /* fallback: usado se logo_url não responder */
-        logo_url: /^https:\/\//i.test(_logoDataUrl) ? _logoDataUrl : "",
-        cor1: localStorage.getItem("dv_report_color1") || "#1e293b",
-        cor2: localStorage.getItem("dv_report_color2") || "#38a8ff"
-      };
-      const voo = {
-        ...ev,
-        trechos: (ev.trechos || []).map(t => ({
-          ...t,
-          origem_local:  _resolverLocal(t.origem),
-          destino_local: _resolverLocal(t.destino)
-        })),
-        _p1_nome: (Users.get().find(u => String(u.id) === String(ev.piloto_p1)) || {}).nome || null,
-        _p2_nome: (Users.get().find(u => String(u.id) === String(ev.piloto_p2)) || {}).nome || null,
-        _sol_nome: (typeof Solicitantes !== "undefined" && Solicitantes.nomeDe) ? Solicitantes.nomeDe(ev.solicitante_id) : null,
-        _passageiros_nomes: (function(){
-          const ids = new Set();
-          (ev.trechos || []).forEach(t => (t.passageiros_ids || []).forEach(id => ids.add(id)));
-          return Array.from(ids).map(id => (Passengers.get().find(p => String(p.id) === String(id)) || {}).nome).filter(Boolean);
-        })()
-      };
-      // Cores do E-mail (lidas da Aparência)
-      const corHeaderEmail = localStorage.getItem("dv_email_header_color") || "#1e293b";
-      const corTextoEmail = localStorage.getItem("dv_email_text_color") || "#ffffff";
+      const { empresa, voo, corHeaderEmail, corTextoEmail } = await _montarEnvio(ev);
 
       // Gerar a lista de mudanças para o e-mail
       const mudancasTexto = [];
@@ -7632,7 +7684,7 @@ window.EmailRoteiro = (() => {
     }
   }
 
-  return { abrir, enviar };
+  return { abrir, enviar, suportaCancelamento, avisarCancelamento, destinatariosDoRoteiro };
 })();
 
 function abrirSendEmailModal(evId) { EmailRoteiro.abrir(evId); }
@@ -8447,10 +8499,35 @@ const Db = (() => {
     return p;
   }
 
+  /* Se o voo já teve o roteiro enviado, pergunta e avisa os destinatários de que ele foi cancelado.
+     Roda antes da exclusão (depois o registro não existe mais). */
+  async function _avisarCancelamento(id) {
+    if (!window.EmailRoteiro || !EmailRoteiro.destinatariosDoRoteiro) return;
+    let ev = null;
+    try { ev = JSON.parse(localStorage.getItem("dv.agenda.v1") || "[]").find(x => String(x.id) === String(id)) || null; } catch(e){}
+    if (!ev) return;
+    const dests = EmailRoteiro.destinatariosDoRoteiro(ev);
+    if (!dests.length) return;
+    if (!(await EmailRoteiro.suportaCancelamento())) {
+      console.warn("[Db] função de e-mail sem suporte a cancelamento — aviso não enviado");
+      return;
+    }
+    const quem = dests.length === 1 ? (dests[0].nome || dests[0].email) : dests.length + " destinatários";
+    if (!confirm("Este voo já teve o roteiro enviado para " + quem + ".\n\nAvisar por e-mail que o voo foi CANCELADO?")) return;
+    try {
+      const n = await EmailRoteiro.avisarCancelamento(ev);
+      console.info("[Db] aviso de cancelamento enviado para " + n + " destinatário(s)");
+    } catch(e) {
+      console.error("[Db] aviso de cancelamento falhou:", e);
+      alert("⚠️ O voo será excluído, mas o aviso por e-mail falhou:\n" + (e.message || e));
+    }
+  }
+
   async function deleteEvent(id) {
     if (window.PodeEscrever && !PodeEscrever.isOnline()) {
       throw new Error("Sem conexão. O app está em modo somente leitura.");
     }
+    await _avisarCancelamento(id);
     if (mode === "supabase") {
       _deleteLocal(id);
       const { error } = await client.from("agenda").delete().eq("id", id);

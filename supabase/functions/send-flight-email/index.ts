@@ -42,6 +42,13 @@ Deno.serve(async (req) => {
 
   let body;
   try { body = await req.json(); } catch(e) { return json({ error: "JSON inválido" }, 400); }
+
+  /* Probe de capacidade: o app consulta antes de oferecer avisos que a versão
+     publicada ainda não sabe montar (ex.: cancelamento de voo). */
+  if (body && body.ping === true) {
+    return json({ ok: true, versao: 2, tipos: ["novo", "atualizacao", "novo_passageiro", "cancelamento"] });
+  }
+
   const { tipo = "novo", empresa = {}, voo = {}, destinatarios = [], mudancas = [] } = body || {};
   if (!voo || !Array.isArray(destinatarios) || !destinatarios.length) {
     return json({ error: "Faltam dados (voo ou destinatarios)" }, 400);
@@ -76,7 +83,7 @@ Deno.serve(async (req) => {
     if (!dest.email || !dest.email.includes("@")) { falhas++; continue; }
     try {
       const html = montarHTML({ tipo, empresa, voo, mudancas, dest });
-      const assunto = montarAssunto({ voo, dest });
+      const assunto = montarAssunto({ voo, dest, tipo });
       const htmlPessoal = html.replace(/__NOME_DEST__/g, escHtml(dest.nome || ""));
 
       let ok = false, errMsg = null;
@@ -119,7 +126,8 @@ Deno.serve(async (req) => {
       user_nome: perfil?.nome || null,
       user_email: perfil?.email || null,
       tipo: "email",
-      acao: tipo === "atualizacao" ? "enviar_atualizacao" : "enviar_roteiro",
+      acao: tipo === "atualizacao" ? "enviar_atualizacao"
+          : (tipo === "cancelamento" ? "enviar_cancelamento" : "enviar_roteiro"),
       alvo: (voo.trechos?.[0]?.origem || "?") + "→" + (voo.trechos?.[voo.trechos.length-1]?.destino || "?") + " (" + (voo.aeronave_tail || "—") + ")",
       detalhe: { enviados, falhas, total: destinatarios.length, primeiroErro }
     });
@@ -221,19 +229,26 @@ function rotaCompletaICAO(trechos) {
   return seq.join(" → ");
 }
 
-function montarAssunto({ voo, dest }) {
+function montarAssunto({ voo, dest, tipo }) {
   const trs = trechosParaDestinatario(voo, dest);
   const t0 = trs[0] || {};
   const data = t0.data ? fmtData(t0.data) : "—";
 
-  if (isPiloto(dest)) {
-    return `Voo agendado · ${rotaCompletaICAO(trs)} · ${data}`;
-  }
   const nomeOrig = t0.origem_local?.nome || t0.origem_local?.cidade || t0.origem || "?";
   const ufOrig   = t0.origem_local?.uf || "";
   const nomeDest = t0.destino_local?.nome || t0.destino_local?.cidade || t0.destino || "?";
   const ufDest   = t0.destino_local?.uf || "";
   const rota = nomeOrig + (ufOrig ? " (" + ufOrig + ")" : "") + " → " + nomeDest + (ufDest ? " (" + ufDest + ")" : "");
+
+  if (tipo === "cancelamento") {
+    return isPiloto(dest)
+      ? `Voo cancelado · ${rotaCompletaICAO(trs)} · ${data}`
+      : `Voo cancelado: ${rota}`;
+  }
+
+  if (isPiloto(dest)) {
+    return `Voo agendado · ${rotaCompletaICAO(trs)} · ${data}`;
+  }
   if (isSolicitante(dest)) {
     return `Você acaba de criar o voo ${rota}`;
   }
@@ -260,7 +275,10 @@ function labelLocalHTML(local, icao, paraPiloto) {
        + (sub ? `<div style="font-size:11px;color:#9ca3af;margin-top:3px;font-weight:600">${escHtml(sub)}</div>` : "");
 }
 
-function saudacao(dest) {
+function saudacao(dest, cancelado) {
+  if (cancelado) {
+    return 'Olá, <b>__NOME_DEST__</b>! O voo abaixo foi <b>cancelado</b>.';
+  }
   if (isPiloto(dest)) {
     return 'Olá, comandante <b>__NOME_DEST__</b>! Você está escalado para o voo abaixo.';
   }
@@ -385,6 +403,13 @@ function montarHTML({ tipo, empresa, voo, mudancas, dest }) {
       </div></td></tr>`
     : "";
 
+  const bannerCancel = (tipo === "cancelamento")
+    ? `<tr><td style="padding:0 32px"><div style="background:#fee2e2;border-left:4px solid #dc2626;padding:16px 20px;border-radius:8px;margin:20px 0">
+        <div style="font-weight:800;color:#991b1b;font-size:14px;margin-bottom:6px">🚫 Voo cancelado</div>
+        <div style="font-size:13px;color:#991b1b;line-height:1.5">Este voo foi cancelado pelo administrador. Se você já havia se organizado para ele, desconsidere as informações abaixo.</div>
+      </div></td></tr>`
+    : "";
+
   const trechosRows = trechos.map((t, i) => {
     const labelO = paraPiloto ? t.origem : (t.origem_local?.nome || t.origem_local?.cidade || t.origem);
     const labelD = paraPiloto ? t.destino : (t.destino_local?.nome || t.destino_local?.cidade || t.destino);
@@ -444,7 +469,7 @@ function montarHTML({ tipo, empresa, voo, mudancas, dest }) {
             <tr>
               <td style="vertical-align:middle">${marcaHTML}</td>
               <td style="text-align:right;vertical-align:middle">
-                <div style="color:${hexToRgba(textSegColor, .65)};font-size:10px;text-transform:uppercase;letter-spacing:.14em;font-weight:800">Roteiro do voo</div>
+                <div style="color:${hexToRgba(textSegColor, .65)};font-size:10px;text-transform:uppercase;letter-spacing:.14em;font-weight:800">${tipo === "cancelamento" ? "Cancelamento" : "Roteiro do voo"}</div>
                 <div style="color:${textSegColor};font-size:14px;font-weight:700;margin-top:5px">${escHtml(tipoVoo)}</div>
               </td>
             </tr>
@@ -456,10 +481,10 @@ function montarHTML({ tipo, empresa, voo, mudancas, dest }) {
 
         <!-- SAUDAÇÃO -->
         <tr><td style="padding:26px 32px 6px">
-          <div style="font-size:15px;color:#111827;line-height:1.55">${saudacao(dest)}</div>
+          <div style="font-size:15px;color:#111827;line-height:1.55">${saudacao(dest, tipo === "cancelamento")}</div>
         </td></tr>
 
-        ${bannerAlt}
+        ${bannerAlt}${bannerCancel}
 
         <!-- BLOCO ROTA -->
         <tr><td style="padding:18px 32px 8px">
