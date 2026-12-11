@@ -183,8 +183,19 @@ function montarAssunto({ tipo, cotacao }: any) {
   return "Nova cotação: " + rota + (data !== "—" ? " · " + data : "");
 }
 
+/* Escurece um hex: factor 0 = preto, 1 = original */
+function escurecer(hex: string, factor: number) {
+  const h = String(hex || "").trim();
+  if (!/^#[0-9a-fA-F]{6}$/.test(h)) return h;
+  const f = Math.max(0, Math.min(1, Number(factor)));
+  const canais = [1, 3, 5].map(i => Math.round(parseInt(h.slice(i, i + 2), 16) * f));
+  return "#" + canais.map(c => c.toString(16).padStart(2, "0")).join("");
+}
+
 function montarHTML({ tipo, cotacao, empresa, link, LOGO_SRC }: any) {
   const cor1 = String(empresa.cor1 || "#1e293b");
+  /* Botão um pouco mais escuro que o header para destacar no cartão branco */
+  const corBotao = escurecer(cor1, 0.82);
   const nomeEmp = esc(empresa.nome || "Air Polato");
   const resposta = cotacao.resposta || null;
   const titulo = tipo === "resposta" ? "Cotação respondida" : "Nova cotação de voo";
@@ -227,7 +238,7 @@ function montarHTML({ tipo, cotacao, empresa, link, LOGO_SRC }: any) {
 
   const botao = link
     ? `<tr><td align="center" style="padding:22px 0 4px">
-         <a href="${esc(link)}" style="display:inline-block;background:${esc(cor1)};color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;padding:12px 22px;border-radius:8px">Abrir cotação</a>
+         <a href="${esc(link)}" style="display:inline-block;background:${esc(corBotao)};color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;padding:12px 22px;border-radius:8px">Abrir cotação</a>
        </td></tr>`
     : "";
 

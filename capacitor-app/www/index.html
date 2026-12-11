@@ -7449,8 +7449,10 @@ window.EmailRoteiro = (() => {
     if (el) el.textContent = n;
   }
 
-  /* Monta o payload (empresa + voo + cores) usado em qualquer envio de e-mail do voo */
-  async function _montarEnvio(ev) {
+  /* Empresa + logo no formato que as funções de e-mail esperam (voos e cotações).
+     opts.cor1/cor2 permitem usar as cores do e-mail em vez das do relatório. */
+  async function montarEmpresa(opts) {
+      const o = opts || {};
       /* A logo fica em dv.settings.v3.logo (não em dv_company_logo) */
       let _logoDataUrl = "";
       try {
@@ -7476,15 +7478,20 @@ window.EmailRoteiro = (() => {
           _logoMime = blob.type;
         } catch(e) { console.warn("Erro ao baixar logo para o e-mail:", e); }
       }
-      const empresa = {
+      return {
         nome: localStorage.getItem("dv_company_name") || window.APP_CONFIG.APP_NAME || "Air Polato",
         logo: "",                              /* deprecated: usamos logo_url + logo_mime/logo_b64 */
         logo_mime: _logoMime,
         logo_b64: _logoB64,                    /* fallback: usado se logo_url não responder */
         logo_url: /^https:\/\//i.test(_logoDataUrl) ? _logoDataUrl : "",
-        cor1: localStorage.getItem("dv_report_color1") || "#1e293b",
-        cor2: localStorage.getItem("dv_report_color2") || "#38a8ff"
+        cor1: o.cor1 || localStorage.getItem("dv_report_color1") || "#1e293b",
+        cor2: o.cor2 || localStorage.getItem("dv_report_color2") || "#38a8ff"
       };
+  }
+
+  /* Monta o payload (empresa + voo + cores) usado em qualquer envio de e-mail do voo */
+  async function _montarEnvio(ev) {
+      const empresa = await montarEmpresa();
       const voo = {
         ...ev,
         trechos: (ev.trechos || []).map(t => ({
@@ -7684,7 +7691,7 @@ window.EmailRoteiro = (() => {
     }
   }
 
-  return { abrir, enviar, suportaCancelamento, avisarCancelamento, destinatariosDoRoteiro };
+  return { abrir, enviar, montarEmpresa, suportaCancelamento, avisarCancelamento, destinatariosDoRoteiro };
 })();
 
 function abrirSendEmailModal(evId) { EmailRoteiro.abrir(evId); }
@@ -34760,14 +34767,16 @@ window.CotacaoPage = (function () {
     var u = usuarioPorId(cot.solicitante_id);
     return (u && u.email) ? [{ email: u.email, nome: u.nome || "" }] : [];
   }
-  function empresaEmail() {
-    var st = {};
-    try { st = JSON.parse(localStorage.getItem("dv.settings.v3") || "{}"); } catch (e) {}
-    var logo = st.logo || localStorage.getItem("dv_company_logo") || "";
+  /* Mesma empresa/logo do e-mail de voo (logo_url + base64) para o cabeçalho sair com a logo */
+  async function empresaEmail() {
+    var cor1 = localStorage.getItem("dv_email_header_color") || "#1e293b";
+    if (window.EmailRoteiro && EmailRoteiro.montarEmpresa) {
+      try { return await EmailRoteiro.montarEmpresa({ cor1: cor1 }); } catch (e) { console.warn("[cotacao] empresa/logo:", e); }
+    }
     return {
       nome: localStorage.getItem("dv_company_name") || (window.APP_CONFIG && window.APP_CONFIG.APP_NAME) || "Air Polato",
-      logo_url: /^https:\/\//i.test(logo) ? logo : "",
-      cor1: localStorage.getItem("dv_email_header_color") || "#1e293b"
+      logo_url: "",
+      cor1: cor1
     };
   }
   function linkCotacao() {
@@ -34782,7 +34791,7 @@ window.CotacaoPage = (function () {
       var dests = destinosEmail(tipo, cot);
       if (!dests.length) return;
       var r = await sb.functions.invoke("send-cotacao-email", {
-        body: { tipo: tipo, cotacao: cot, empresa: empresaEmail(), destinatarios: dests, link: linkCotacao() }
+        body: { tipo: tipo, cotacao: cot, empresa: await empresaEmail(), destinatarios: dests, link: linkCotacao() }
       });
       if (r && r.error) console.warn("[cotacao] email nao enviado:", r.error.message || r.error);
       else if (r && r.data && r.data.ok === false) console.warn("[cotacao] email com falhas:", r.data);
