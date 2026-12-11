@@ -8612,7 +8612,7 @@ const Aircraft = (() => {
     /* === Horas voadas (dos voos executados) === */
     let horasTxt = "0 h";
         let horasTitulo = "";
-        const anoAtualDash = new Date().getFullYear().toString();
+        const anoAtualDash = String(window.anoCorrente());
         const eventosDash = (typeof Agenda !== "undefined" && Agenda.getEventos) ? Agenda.getEventos() : [];
         let minAnoDash = 0;
         
@@ -8820,7 +8820,7 @@ const Aircraft = (() => {
     /* Ajuste manual: horas que não foram lançadas no sistema, por ano */
     const elAjuste = g("acHorasAjuste");
     if (elAjuste) {
-        const anoAj = String(new Date().getFullYear());
+        const anoAj = String(window.anoCorrente());
         const vAj = Number((ac?.horas_ajuste_manual || {})[anoAj]) || 0;
         elAjuste.value = vAj > 0 ? String(vAj).replace(".", ",") : "";
         elAjuste.title = "Horas que NÃO foram lançadas no sistema (ano " + anoAj + ")";
@@ -8900,7 +8900,7 @@ const Aircraft = (() => {
         total_hours: Number(g("acTotalHours").value) || 0,
         horas_ajuste_manual: (function() {
             const base = Object.assign({}, list[i].horas_ajuste_manual || {});
-            const ano = String(new Date().getFullYear());
+            const ano = String(window.anoCorrente());
             let s = String((g("acHorasAjuste")?.value) || "").trim();
             if (s.includes(",")) s = s.replace(/\./g, "").replace(",", ".");
             const v = parseFloat(s);
@@ -8952,7 +8952,7 @@ const Aircraft = (() => {
             let s = String((g("acHorasAjuste")?.value) || "").trim();
             if (s.includes(",")) s = s.replace(/\./g, "").replace(",", ".");
             const v = parseFloat(s);
-            const ano = String(new Date().getFullYear());
+            const ano = String(window.anoCorrente());
             return { [ano]: (isNaN(v) || v < 0 ? 0 : +v.toFixed(2)) };
         })(),
 
@@ -31102,10 +31102,98 @@ document.addEventListener("DOMContentLoaded", function() {
 <!-- BLOCO CORROMPIDO REMOVIDO -->
 
 <script>
+/* ============================================================
+   Relógio do servidor (Supabase) — fonte de verdade da data
+   ------------------------------------------------------------
+   O header HTTP "date" da API do Supabase dá a hora oficial sem
+   precisar de tabela nem RPC. Guardamos a diferença em relação ao
+   relógio do aparelho e usamos essa referência nas horas do ano.
+   Offline: usa a última diferença conhecida; sem nenhuma, o aparelho.
+   ============================================================ */
+window.RelogioServidor = (function() {
+    const KEY = "dv.relogio.offset.v1";
+    const INTERVALO_MS = 60 * 60 * 1000; /* ressincroniza no máximo 1x por hora */
+    let offsetMs = 0;
+    let sincronizadoEm = 0;
+    try {
+        const cache = JSON.parse(localStorage.getItem(KEY) || "{}");
+        offsetMs = Number(cache.offsetMs) || 0;
+        sincronizadoEm = Number(cache.sincronizadoEm) || 0;
+    } catch(e) { offsetMs = 0; sincronizadoEm = 0; }
+
+    function agoraMs() { return Date.now() + offsetMs; }
+    function agora() { return new Date(agoraMs()); }
+    function ano() { return agora().getFullYear(); }
+    function offset() { return offsetMs; }
+    function idadeMs() { return sincronizadoEm ? (Date.now() - sincronizadoEm) : Infinity; }
+
+    /* 1ª opção: RPC no Supabase (funciona no site e no app)
+       SQL: create function public.agora_servidor() returns timestamptz
+            language sql stable as $$ select now() $$;       */
+    async function _horaViaRpc() {
+        try {
+            if (typeof getSupabase !== "function") return null;
+            const sb = getSupabase();
+            if (!sb) return null;
+            const t0 = Date.now();
+            const { data, error } = await sb.rpc("agora_servidor");
+            const t1 = Date.now();
+            if (error || !data) return null;
+            const valor = Array.isArray(data) ? data[0] : data;
+            const bruto = (valor && typeof valor === "object")
+                ? (valor.agora_servidor || valor.agora || Object.values(valor)[0])
+                : valor;
+            const ms = Date.parse(bruto);
+            if (isNaN(ms)) return null;
+            return { servidorMs: ms, meioMs: t0 + (t1 - t0) / 2 };
+        } catch(e) { return null; }
+    }
+
+    /* 2ª opção: header "Date" do próprio site (mesma origem, sem CORS) */
+    async function _horaViaCabecalho() {
+        try {
+            /* no app nativo o "Date" viria do servidor local (relógio do aparelho) */
+            if (window.Capacitor && typeof window.Capacitor.isNativePlatform === "function" && window.Capacitor.isNativePlatform()) return null;
+            if (!/^https?:$/.test(location.protocol)) return null;
+            const t0 = Date.now();
+            const resp = await fetch(location.href.split("#")[0], { method: "HEAD", cache: "no-store" });
+            const t1 = Date.now();
+            const cab = resp.headers.get("date");
+            if (!cab) return null;
+            const ms = Date.parse(cab);
+            if (isNaN(ms)) return null;
+            /* header tem resolução de 1s: +500ms = centro do segundo */
+            return { servidorMs: ms + 500, meioMs: t0 + (t1 - t0) / 2 };
+        } catch(e) { return null; }
+    }
+
+    async function sincronizar(forcar) {
+        if (!forcar && idadeMs() < INTERVALO_MS) return true;
+        const medicao = (await _horaViaRpc()) || (await _horaViaCabecalho());
+        if (!medicao) return false;
+        const novo = Math.round(medicao.servidorMs - medicao.meioMs);
+        if (!isFinite(novo) || Math.abs(novo) > 365 * 24 * 3600 * 1000) return false;
+        offsetMs = novo;
+        sincronizadoEm = Date.now();
+        try { localStorage.setItem(KEY, JSON.stringify({ offsetMs, sincronizadoEm })); } catch(e) {}
+        return true;
+    }
+
+    return { sincronizar, agora, agoraMs, ano, offset, idadeMs };
+})();
+
+/* Ano corrente segundo o servidor (fallback: relógio do aparelho) */
+window.anoCorrente = function() {
+    try {
+        if (window.RelogioServidor) return window.RelogioServidor.ano();
+    } catch(e) {}
+    return new Date().getFullYear();
+};
+
 /* Minutos voados lançados no sistema (voos revisados) para a aeronave no ano */
 window.minutosLancadosAno = function(tail, anoStr) {
     if (!tail) return 0;
-    const ano = String(anoStr || new Date().getFullYear());
+    const ano = String(anoStr || window.anoCorrente());
     const tailAlvo = String(tail || "").trim().toUpperCase();
     let minAno = 0;
 
@@ -31138,7 +31226,7 @@ window.minutosLancadosAno = function(tail, anoStr) {
 
 /* Ajuste manual (horas não lançadas) da aeronave no ano */
 window.horasAjusteAno = function(aeronave, anoStr) {
-    const ano = String(anoStr || new Date().getFullYear());
+    const ano = String(anoStr || window.anoCorrente());
     let a = aeronave;
     if (typeof a === "string") {
         a = (typeof Aircraft !== "undefined" && Aircraft.get) ? Aircraft.get().find(x => String(x.tail).toUpperCase() === a.toUpperCase()) : null;
@@ -31157,7 +31245,7 @@ window._fmtMinutosHoras = function(min) {
 
 /* Total do ano = horas lançadas no sistema + ajuste manual */
 window.horasAnoTotalAeronave = function(aeronave, anoStr) {
-    const ano = String(anoStr || new Date().getFullYear());
+    const ano = String(anoStr || window.anoCorrente());
     const tail = (typeof aeronave === "string") ? aeronave : (aeronave?.tail || "");
     const minLancadas = window.minutosLancadosAno(tail, ano);
     const aj = window.horasAjusteAno(aeronave, ano);
@@ -31195,6 +31283,22 @@ window.forcarHorasAnoNoCampo = function() {
         console.log("[HorasAno] Forçado no campo:", valorCalculado);
     }
 };
+
+/* Sincroniza a data com o servidor e, se o ano virar por causa disso,
+   redesenha os painéis que mostram as horas do ano. */
+(function() {
+    if (!window.RelogioServidor) return;
+    const anoAntes = window.anoCorrente();
+    const redesenhar = function() {
+        try { if (typeof Aircraft !== "undefined" && Aircraft.render) Aircraft.render(); } catch(e) {}
+        try { if (window.InicioPage && window.InicioPage.render) window.InicioPage.render(); } catch(e) {}
+    };
+    window.RelogioServidor.sincronizar().then(function(ok) {
+        if (!ok) return;
+        if (window.anoCorrente() !== anoAntes) redesenhar();
+        console.log("[RelogioServidor] ano de referência:", window.anoCorrente(), "· offset:", Math.round(window.RelogioServidor.offset() / 1000) + "s");
+    }).catch(function(){});
+})();
 </script>
 
 
