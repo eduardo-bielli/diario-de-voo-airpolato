@@ -29,11 +29,16 @@ Deno.serve(async (req) => {
   const { data: { user }, error: authErr } = await sb.auth.getUser(token);
   if (authErr || !user) return json({ error: "Invalid token" }, 401);
 
-  /* ==== Config de e-mail: banco (SendPulse) com fallback pra env vars (Resend) ==== */
+  /* ==== Config de e-mail (tudo por secret/env, sem nada fixo no código) ====
+     - RESEND_API_KEY presente  → envia pelo Resend (recomendado, exige domínio verificado)
+     - senão KEPLARS_API_KEY    → envia pelo Keplars (comportamento antigo)
+     - EMAIL_FROM / EMAIL_FROM_NAME definem o remetente                            */
+  const RESEND_KEY = Deno.env.get("RESEND_API_KEY");
   const KEPLARS_KEY = Deno.env.get("KEPLARS_API_KEY");
-  const FROM_EMAIL = "air-polato@outlook.com.br";
-  const FROM_NAME  = "Air Polato";
-  if (!KEPLARS_KEY) return json({ error: "KEPLARS_API_KEY não configurada" }, 500);
+  const FROM_EMAIL = Deno.env.get("EMAIL_FROM") || "air-polato@outlook.com.br";
+  const FROM_NAME  = Deno.env.get("EMAIL_FROM_NAME") || "Air Polato";
+  const PROVEDOR = RESEND_KEY ? "resend" : (KEPLARS_KEY ? "keplars" : null);
+  if (!PROVEDOR) return json({ error: "Configure RESEND_API_KEY ou KEPLARS_API_KEY" }, 500);
 
   let body;
   try { body = await req.json(); } catch(e) { return json({ error: "JSON inválido" }, 400); }
@@ -56,14 +61,23 @@ Deno.serve(async (req) => {
       const htmlPessoal = html.replace(/__NOME_DEST__/g, escHtml(dest.nome || ""));
 
       let ok = false, errMsg = null;
-      const res = await enviarViaKeplars(KEPLARS_KEY, {
-        from_name: FROM_NAME,
-        from_email: FROM_EMAIL,
-        to_email: dest.email,
-        to_name: dest.nome || "",
-        subject: assunto,
-        html: htmlPessoal
-      });
+      const res = PROVEDOR === "resend"
+        ? await enviarViaResend(RESEND_KEY, {
+            from_name: FROM_NAME,
+            from_email: FROM_EMAIL,
+            to_email: dest.email,
+            to_name: dest.nome || "",
+            subject: assunto,
+            html: htmlPessoal
+          })
+        : await enviarViaKeplars(KEPLARS_KEY, {
+            from_name: FROM_NAME,
+            from_email: FROM_EMAIL,
+            to_email: dest.email,
+            to_name: dest.nome || "",
+            subject: assunto,
+            html: htmlPessoal
+          });
       ok = res.ok;
       errMsg = res.err;
 
@@ -254,6 +268,31 @@ function hexToRgba(hex, alpha) {
   const g = parseInt(h.slice(2,4), 16) || 0;
   const b = parseInt(h.slice(4,6), 16) || 0;
   return `rgba(${r},${g},${b},${alpha})`;
+}
+
+/* ============ Resend helper ============ */
+
+async function enviarViaResend(apiKey, { from_name, from_email, to_email, to_name, subject, html }) {
+  try {
+    const r = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        "Authorization": "Bearer " + apiKey,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from: from_name ? (from_name + " <" + from_email + ">") : from_email,
+        to: [to_email],
+        subject: subject,
+        html: html,
+      }),
+    });
+    const txt = await r.text();
+    if (!r.ok) return { ok: false, err: "Resend " + r.status + ": " + txt.slice(0, 200) };
+    return { ok: true };
+  } catch(e) {
+    return { ok: false, err: String(e.message || e) };
+  }
 }
 
 /* ============ Keplars helper ============ */
