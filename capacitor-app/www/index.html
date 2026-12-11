@@ -32708,6 +32708,14 @@ document.addEventListener("DOMContentLoaded", function() {
     <input id="pilUploadNome" placeholder="Digite um nome curto">
   </label>
 
+  <div id="pilUploadAviso" hidden style="margin-top:12px;padding:12px;border-radius:8px;background:rgba(56,168,255,.10);border-left:3px solid var(--accent)">
+    <div style="font-size:12px;font-weight:700;color:var(--text)" id="pilUploadAvisoTexto"></div>
+    <label style="display:flex;align-items:flex-start;gap:8px;margin-top:8px;font-size:12px;cursor:pointer;line-height:1.45">
+      <input type="checkbox" id="pilUploadComprimir" checked style="margin-top:2px">
+      <span>Comprimir antes de enviar <span style="color:var(--muted)">(as páginas viram imagem — o arquivo fica bem menor, mas o texto deixa de ser selecionável)</span></span>
+    </label>
+  </div>
+
   <div class="dialog__actions">
     <button type="button" class="btn btn--secondary" data-action="close-modal" data-modal="pilUploadModal">Cancelar</button>
     <button type="button" class="btn" id="pilUploadSalvar">Enviar Arquivo</button>
@@ -33485,8 +33493,15 @@ document.addEventListener("DOMContentLoaded", function() {
     __pastaUploadAtual = pastaId;
     document.getElementById('pilUploadFile').value = '';
     document.getElementById('pilUploadNome').value = '';
+    _atualizarAvisoCompressao(null);
     document.getElementById('pilUploadModal').classList.add('is-open');
   };
+
+  /* Ao escolher o arquivo, avisa se dá para comprimir */
+  document.addEventListener('change', function(ev) {
+    if (!ev.target || ev.target.id !== 'pilUploadFile') return;
+    _atualizarAvisoCompressao(ev.target.files && ev.target.files[0]);
+  });
 
   window.__pilExecutarUpload = async function() {
     const file = document.getElementById('pilUploadFile').files[0];
@@ -33505,9 +33520,31 @@ document.addEventListener("DOMContentLoaded", function() {
       
       const ext = file.name.split('.').pop().toLowerCase();
       const tipo = ext === 'pdf' ? 'pdf' : 'imagem';
+
+      /* PDF grande: comprime antes de enviar, se o usuário aceitou */
+      let paraEnviar = file;
+      const chkComp = document.getElementById('pilUploadComprimir');
+      if (tipo === 'pdf' && chkComp && chkComp.checked && file.size > LIMITE_COMPRESSAO_KB * 1024) {
+        btn.innerHTML = 'Comprimindo...';
+        try {
+          const comp = await _comprimirPdfArquivo(file, LIMITE_COMPRESSAO_KB);
+          if (comp && comp.bytes && comp.bytes.byteLength < file.size) {
+            paraEnviar = new File([comp.bytes], file.name || 'documento.pdf', { type: 'application/pdf' });
+            if (typeof window.mostrarToast === 'function') {
+              window.mostrarToast('ok', '📦 PDF comprimido', _kb(file.size) + ' KB → ' + comp.kb + ' KB');
+            }
+          } else if (typeof window.mostrarToast === 'function') {
+            window.mostrarToast('warn', 'Compressão não reduziu', 'O arquivo original é menor. Enviando o original.');
+          }
+        } catch(e) {
+          console.warn('[upload] compressão falhou, enviando original', e);
+        }
+        btn.innerHTML = 'Enviando...';
+      }
+
       const filename = __pastaUploadAtual + '/' + Date.now() + '.' + ext;
       
-      const { error } = await sb.storage.from('documentos').upload(filename, file, { upsert: true });
+      const { error } = await sb.storage.from('documentos').upload(filename, paraEnviar, { upsert: true });
       if (error) throw error;
       
       const { data: urlData } = sb.storage.from('documentos').getPublicUrl(filename);
@@ -33611,6 +33648,79 @@ document.addEventListener("DOMContentLoaded", function() {
       }
     }
     throw new Error('HTTP ' + (resp ? resp.status : 'sem acesso ao arquivo'));
+  }
+
+  /* ---- Compressão de PDF: acima disso perguntamos se o usuário quer comprimir ---- */
+  const LIMITE_COMPRESSAO_KB = 400;
+
+  function _kb(bytes) { return Math.round((bytes || 0) / 1024); }
+
+  async function _canvasParaJpeg(canvas, qualidade) {
+    const blob = await new Promise(res => canvas.toBlob(b => res(b), 'image/jpeg', qualidade));
+    if (!blob) throw new Error('Falha ao gerar imagem');
+    return new Uint8Array(await blob.arrayBuffer());
+  }
+
+  /* Regera o PDF com as páginas rasterizadas, tentando caber no alvo (KB) */
+  async function _comprimirPdfArquivo(file, alvoKB) {
+    if (typeof window.PDFLib === 'undefined') throw new Error('pdf-lib não carregou');
+    const lib = await _carregarPdfJsPasta();
+    const original = await file.arrayBuffer();
+    const pdf = await lib.getDocument({ data: original.slice(0) }).promise;
+    const alvoBytes = (alvoKB || LIMITE_COMPRESSAO_KB) * 1024;
+
+    const tentativas = [
+      { escala: 1.8, q: 0.75 },
+      { escala: 1.45, q: 0.62 },
+      { escala: 1.15, q: 0.5 }
+    ];
+
+    let melhor = null;
+    for (const t of tentativas) {
+      const saida = await window.PDFLib.PDFDocument.create();
+      for (let i = 1; i <= pdf.numPages; i++) {
+        const pg = await pdf.getPage(i);
+        const vp = pg.getViewport({ scale: t.escala });
+        const escalaAjuste = Math.min(1, 2200 / Math.max(vp.width, vp.height));
+        const vpFinal = pg.getViewport({ scale: t.escala * escalaAjuste });
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.ceil(vpFinal.width));
+        canvas.height = Math.max(1, Math.ceil(vpFinal.height));
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        await pg.render({ canvasContext: ctx, viewport: vpFinal }).promise;
+        const jpg = await _canvasParaJpeg(canvas, t.q);
+        const emb = await saida.embedJpg(jpg);
+        const vp1 = pg.getViewport({ scale: 1 });
+        const page = saida.addPage([vp1.width, vp1.height]);
+        page.drawImage(emb, { x: 0, y: 0, width: vp1.width, height: vp1.height });
+      }
+      const bytes = await saida.save();
+      if (!melhor || bytes.byteLength < melhor.byteLength) melhor = bytes;
+      if (bytes.byteLength <= alvoBytes) break;
+    }
+    return { bytes: melhor, kb: _kb(melhor.byteLength), paginas: pdf.numPages };
+  }
+
+  /* Exposto para depuração/testes */
+  window.__pilComprimirPdf = _comprimirPdfArquivo;
+
+  /* Mostra/esconde o aviso de compressão conforme o arquivo escolhido */
+  function _atualizarAvisoCompressao(file) {
+    const box = document.getElementById('pilUploadAviso');
+    const txt = document.getElementById('pilUploadAvisoTexto');
+    const chk = document.getElementById('pilUploadComprimir');
+    if (!box || !txt) return;
+    const ehPdf = file && /pdf$/i.test(file.name || '');
+    const grande = ehPdf && file.size > LIMITE_COMPRESSAO_KB * 1024;
+    box.hidden = !grande;
+    if (chk && !grande) chk.checked = true;
+    if (grande) {
+      txt.textContent = '📦 PDF com ' + (file.size > 1048576
+        ? (file.size / 1048576).toFixed(1).replace('.', ',') + ' MB'
+        : _kb(file.size) + ' KB') + ' — acima de ' + LIMITE_COMPRESSAO_KB + ' KB.';
+    }
   }
 
   /* ---- Verificação de páginas em branco no merge ---- */
