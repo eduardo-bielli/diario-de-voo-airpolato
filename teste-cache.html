@@ -33204,6 +33204,9 @@ document.addEventListener("DOMContentLoaded", function() {
           </div>
           <div style="display:flex;gap:12px;align-items:center">
             <div style="font-size:11px;color:var(--muted)">${new Date(p.criado_em).toLocaleDateString()}</div>
+            ${(p.arquivos && p.arquivos.some(a => a.tipo === 'pdf')) ? `
+              <button data-export-pasta="${p.id}" onclick="window.__pilExportarPasta('${p.id}')" class="btn btn--secondary" style="font-size:11px;padding:4px 10px;white-space:nowrap" title="Juntar os PDFs da pasta em um único arquivo">📦 Exportar</button>
+            ` : ''}
             ${(String(p.dono_id) === String(sessao.id) || isAdmin) ? `
               <button onclick="window.__pilEditarPasta('${p.id}')" style="background:none;border:none;cursor:pointer;font-size:14px" title="Editar Permissões">✏️</button>
               <button onclick="window.__pilExcluirPasta('${p.id}')" style="background:none;border:none;cursor:pointer;font-size:14px;color:var(--red)" title="Excluir Pasta">🗑️</button>
@@ -33527,6 +33530,144 @@ document.addEventListener("DOMContentLoaded", function() {
     }
   };
 
+  /* ============================================================
+     Documentos Operacionais — arquivamento automático (extrato ANAC)
+     e exportação de todos os PDFs da pasta em um único arquivo
+     ============================================================ */
+  const PASTA_OP_PREFIXO = "Documentos Operacionais";
+
+  async function _enviarArquivoPasta(pastaId, file, nomeCustom) {
+    const ext = (String(file.name || '').split('.').pop() || 'pdf').toLowerCase();
+    const tipo = ext === 'pdf' ? 'pdf' : 'imagem';
+    const sb = getSupabase();
+    if (sb) {
+      const filename = pastaId + '/' + Date.now() + '-' + Math.random().toString(36).slice(2, 7) + '.' + ext;
+      const { error } = await sb.storage.from('documentos').upload(filename, file, { upsert: true });
+      if (error) throw error;
+      const { data: urlData } = sb.storage.from('documentos').getPublicUrl(filename);
+      return { nome: nomeCustom, url: urlData.publicUrl, tipo, path: filename };
+    }
+    /* Modo local: guarda embutido (limite de tamanho do localStorage) */
+    if (file.size > 2.5 * 1024 * 1024) throw new Error("Arquivo grande demais para o modo local (máx. 2,5 MB).");
+    const url = await new Promise((res, rej) => {
+      const leitor = new FileReader();
+      leitor.onload = () => res(leitor.result);
+      leitor.onerror = rej;
+      leitor.readAsDataURL(file);
+    });
+    return { nome: nomeCustom, url, tipo, path: '', local: true };
+  }
+
+  function _nomeExtratoAnac(data) {
+    const dd = String(data.getDate()).padStart(2, '0');
+    const mm = String(data.getMonth() + 1).padStart(2, '0');
+    return 'Extrato ANAC - ' + dd + '-' + mm + '-' + data.getFullYear() + '.pdf';
+  }
+
+  /* Salva o PDF importado na pasta "Documentos Operacionais <ano>" do piloto */
+  window.__pilArquivarOperacional = async function(file, donoId, donoNome) {
+    if (!file || !donoId) return null;
+    const ano = (typeof window.anoCorrente === 'function') ? window.anoCorrente() : new Date().getFullYear();
+    const titulo = PASTA_OP_PREFIXO + ' ' + ano;
+    const pastas = JSON.parse(localStorage.getItem('dv.documentos.v1') || '[]');
+    let pasta = pastas.find(p => p.titulo === titulo && String(p.dono_id) === String(donoId));
+    if (!pasta) {
+      pasta = {
+        id: 'pasta-' + Date.now(),
+        titulo,
+        dono_id: donoId,
+        dono_nome: donoNome || donoId,
+        privacidade: 'privado',
+        compartilhado_com: [],
+        arquivos: [],
+        criado_em: new Date().toISOString(),
+        origem: 'anac'
+      };
+      pastas.push(pasta);
+    }
+    const arquivo = await _enviarArquivoPasta(pasta.id, file, _nomeExtratoAnac(new Date()));
+    pasta.arquivos = pasta.arquivos || [];
+    pasta.arquivos.push(arquivo);
+    localStorage.setItem('dv.documentos.v1', JSON.stringify(pastas));
+    try {
+      const sb = getSupabase();
+      if (sb) await sb.from('kv_store').upsert({ key: 'dv.documentos.v1', value: pastas });
+    } catch(e) { console.warn('[documentos] sync falhou', e); }
+    renderPastasDocumentos();
+    return { pasta, arquivo };
+  };
+
+  /* Baixa o PDF: tenta a URL pública e, se falhar, gera uma URL assinada */
+  async function _baixarPdfPasta(arq) {
+    let resp = null;
+    try { resp = await fetch(arq.url, { cache: 'no-store' }); } catch(e) { resp = null; }
+    if (resp && resp.ok) return await resp.arrayBuffer();
+    const sb = getSupabase();
+    if (sb && arq.path) {
+      const s = await sb.storage.from('documentos').createSignedUrl(arq.path, 600);
+      if (!s.error && s.data && s.data.signedUrl) {
+        const r2 = await fetch(s.data.signedUrl, { cache: 'no-store' });
+        if (r2.ok) return await r2.arrayBuffer();
+      }
+    }
+    throw new Error('HTTP ' + (resp ? resp.status : 'sem acesso ao arquivo'));
+  }
+
+  /* Junta todos os PDFs da pasta em um único arquivo */
+  window.__pilExportarPasta = async function(pastaId) {
+    const pastas = JSON.parse(localStorage.getItem('dv.documentos.v1') || '[]');
+    const pasta = pastas.find(p => p.id === pastaId);
+    if (!pasta) return;
+    const todos = pasta.arquivos || [];
+    const pdfs = todos.filter(a => a.tipo === 'pdf');
+    const imagens = todos.length - pdfs.length;
+    if (!pdfs.length) { alert('Esta pasta não tem arquivos PDF para exportar.'); return; }
+    if (typeof window.PDFLib === 'undefined') {
+      alert('A biblioteca de PDF não carregou. Verifique a conexão e tente de novo.');
+      return;
+    }
+
+    const btn = document.querySelector('[data-export-pasta="' + pastaId + '"]');
+    const rotulo = btn ? btn.innerHTML : '';
+    if (btn) { btn.disabled = true; btn.innerHTML = '⏳ Gerando...'; }
+
+    try {
+      const saida = await window.PDFLib.PDFDocument.create();
+      let lidos = 0, falhas = 0;
+      for (const arq of pdfs) {
+        try {
+          const bytes = await _baixarPdfPasta(arq);
+          const doc = await window.PDFLib.PDFDocument.load(bytes, { ignoreEncryption: true });
+          const paginas = await saida.copyPages(doc, doc.getPageIndices());
+          paginas.forEach(pg => saida.addPage(pg));
+          lidos++;
+        } catch(e) {
+          console.warn('[exportar] não consegui ler', arq.nome, e);
+          falhas++;
+        }
+      }
+      if (!lidos) throw new Error('Nenhum PDF pôde ser lido (arquivos removidos ou sem permissão).');
+
+      const bytes = await saida.save();
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+      const nomeArq = String(pasta.titulo || 'documentos').replace(/[\\/:*?"<>|]/g, '-') + '.pdf';
+      const a = document.createElement('a');
+      a.href = url; a.download = nomeArq;
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+
+      const avisos = [];
+      if (falhas) avisos.push(falhas + ' arquivo(s) não puderam ser lidos');
+      if (imagens) avisos.push(imagens + ' imagem(ns) ficaram de fora');
+      if (avisos.length) alert('PDF gerado com ' + lidos + ' documento(s).\n\n' + avisos.join('. ') + '.');
+    } catch(err) {
+      console.error('[exportar]', err);
+      alert('Não foi possível exportar: ' + (err.message || err));
+    } finally {
+      if (btn) { btn.disabled = false; btn.innerHTML = rotulo; }
+    }
+  };
+
   // ---- EXCLUSÃO ----
   window.__pilExcluirPasta = async function(pastaId) {
     if (!confirm("Tem certeza que deseja apagar esta pasta inteira e todos os seus arquivos?")) return;
@@ -33814,7 +33955,20 @@ document.addEventListener("DOMContentLoaded", function() {
       if (sb) await sb.from('users').update({ extras: ext }).eq('id', targetUserId);
     } catch(e) { console.warn('Erro ao salvar no Supabase', e); }
 
-    alert('Licenças atualizadas com sucesso!');
+    /* Arquiva o PDF importado em "Documentos Operacionais <ano>" do piloto */
+    let msgPasta = '';
+    try {
+      const arquivoPdf = document.getElementById('pilPdfFile')?.files?.[0];
+      if (arquivoPdf && typeof window.__pilArquivarOperacional === 'function') {
+        const r = await window.__pilArquivarOperacional(arquivoPdf, targetUserId, users[idx].nome);
+        if (r && r.pasta) msgPasta = '\n\n📁 PDF guardado em "' + r.pasta.titulo + '".';
+      }
+    } catch(e) {
+      console.warn('[ANAC] não consegui arquivar o PDF', e);
+      msgPasta = '\n\n⚠ O PDF não pôde ser guardado na pasta: ' + (e.message || e);
+    }
+
+    alert('Licenças atualizadas com sucesso!' + msgPasta);
     document.getElementById('pilPdfModal').classList.remove('is-open');
     renderResumo();
     if (typeof renderCurrentPage === 'function') setTimeout(() => renderCurrentPage(), 100);
