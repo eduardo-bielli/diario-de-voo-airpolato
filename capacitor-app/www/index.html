@@ -7460,9 +7460,10 @@ window.EmailRoteiro = (() => {
       }
       const empresa = {
         nome: localStorage.getItem("dv_company_name") || window.APP_CONFIG.APP_NAME || "Air Polato",
-        logo: "",                              /* deprecated: usamos logo_mime + logo_b64 */
+        logo: "",                              /* deprecated: usamos logo_url + logo_mime/logo_b64 */
         logo_mime: _logoMime,
-        logo_b64: _logoB64,
+        logo_b64: _logoB64,                    /* fallback: usado se logo_url não responder */
+        logo_url: /^https:\/\//i.test(_logoDataUrl) ? _logoDataUrl : "",
         cor1: localStorage.getItem("dv_report_color1") || "#1e293b",
         cor2: localStorage.getItem("dv_report_color2") || "#38a8ff"
       };

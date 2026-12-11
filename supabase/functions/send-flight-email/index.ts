@@ -3,7 +3,7 @@
    ------------------------------------------------------------
    - Passageiros/solicitante: nome da localidade
    - Pilotos: rota completa em ICAO + bloco de passageiros
-   - Logo enviada como CID attachment (compatível com Gmail/Outlook)
+   - Logo: URL pública (preferida) ou base64 via CID inline (Resend)
    - Cores: mesma cor1/cor2 do relatório PDF
    ============================================================ */
 
@@ -47,10 +47,29 @@ Deno.serve(async (req) => {
     return json({ error: "Faltam dados (voo ou destinatarios)" }, 400);
   }
 
-  /* ==== Logo: data URL inline (Keplars) ==== */
-  if (empresa.logo_b64 && empresa.logo_mime) {
-    empresa._logo_src = "data:" + empresa.logo_mime + ";base64," + empresa.logo_b64;
+  /* ==== Logo ====
+     Preferência:
+     1) empresa.logo_url  → URL pública (Gmail/Outlook carregam; vale p/ qualquer provedor)
+     2) base64            → Resend por CID inline (cid:logo); Keplars por data: URL
+     Se a URL não responder (bucket privado, arquivo removido), cai no base64.            */
+  const _logoUrlRaw = typeof empresa.logo_url === "string" ? empresa.logo_url.trim() : "";
+  let LOGO_URL = /^https:\/\//i.test(_logoUrlRaw) ? _logoUrlRaw : null;
+  if (LOGO_URL) {
+    try {
+      const head = await fetch(LOGO_URL, { method: "HEAD" });
+      if (!head.ok) LOGO_URL = null;
+    } catch (_) { LOGO_URL = null; }
   }
+  const LOGO_B64 = (empresa.logo_b64 && empresa.logo_mime)
+    ? { b64: empresa.logo_b64, mime: empresa.logo_mime }
+    : null;
+  const LOGO_EXT = LOGO_B64 ? (LOGO_B64.mime.split("/")[1] || "png").replace("svg+xml", "svg") : "png";
+  empresa._logo_src = LOGO_URL
+    ? LOGO_URL
+    : (LOGO_B64 ? (PROVEDOR === "resend" ? "cid:logo" : "data:" + LOGO_B64.mime + ";base64," + LOGO_B64.b64) : null);
+  const LOGO_ATTACHMENTS = (!LOGO_URL && LOGO_B64 && PROVEDOR === "resend")
+    ? [{ filename: "logo." + LOGO_EXT, content: LOGO_B64.b64, content_id: "logo" }]
+    : undefined;
 
   let enviados = 0, falhas = 0, primeiroErro = null;
   for (const dest of destinatarios) {
@@ -68,7 +87,8 @@ Deno.serve(async (req) => {
             to_email: dest.email,
             to_name: dest.nome || "",
             subject: assunto,
-            html: htmlPessoal
+            html: htmlPessoal,
+            attachments: LOGO_ATTACHMENTS
           })
         : await enviarViaKeplars(KEPLARS_KEY, {
             from_name: FROM_NAME,
@@ -272,7 +292,7 @@ function hexToRgba(hex, alpha) {
 
 /* ============ Resend helper ============ */
 
-async function enviarViaResend(apiKey, { from_name, from_email, to_email, to_name, subject, html }) {
+async function enviarViaResend(apiKey, { from_name, from_email, to_email, to_name, subject, html, attachments }) {
   try {
     const r = await fetch("https://api.resend.com/emails", {
       method: "POST",
@@ -285,6 +305,7 @@ async function enviarViaResend(apiKey, { from_name, from_email, to_email, to_nam
         to: [to_email],
         subject: subject,
         html: html,
+        ...(attachments && attachments.length ? { attachments } : {}),
       }),
     });
     const txt = await r.text();
@@ -350,7 +371,7 @@ function montarHTML({ tipo, empresa, voo, mudancas, dest }) {
   
   const nomeEmp = empresa.nome || "Air Polato";
   const paraPiloto = isPiloto(dest);
-  const logoSrc = empresa._logo_src || (empresa.logo_b64 && empresa.logo_mime ? "cid:logo" : null);
+  const logoSrc = empresa._logo_src || null;
 
   const trechos = trechosParaDestinatario(voo, dest);
   const t0 = trechos[0] || {};
