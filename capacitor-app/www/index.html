@@ -31130,15 +31130,28 @@ window.RelogioServidor = (function() {
     /* 1ª opção: RPC no Supabase (funciona no site e no app)
        SQL: create function public.agora_servidor() returns timestamptz
             language sql stable as $$ select now() $$;       */
+    /* Se a função ainda não existe no banco, não insiste por 24h */
+    const KEY_RPC = "dv.relogio.rpc.v1";
+    function _rpcIndisponivel() {
+        try {
+            const f = JSON.parse(localStorage.getItem(KEY_RPC) || "{}");
+            return !!f.indisponivelEm && (Date.now() - f.indisponivelEm) < 24 * 3600 * 1000;
+        } catch(e) { return false; }
+    }
+    function _marcarRpcIndisponivel() {
+        try { localStorage.setItem(KEY_RPC, JSON.stringify({ indisponivelEm: Date.now() })); } catch(e) {}
+    }
+
     async function _horaViaRpc() {
         try {
+            if (_rpcIndisponivel()) return null;
             if (typeof getSupabase !== "function") return null;
             const sb = getSupabase();
             if (!sb) return null;
             const t0 = Date.now();
             const { data, error } = await sb.rpc("agora_servidor");
             const t1 = Date.now();
-            if (error || !data) return null;
+            if (error || !data) { _marcarRpcIndisponivel(); return null; }
             const valor = Array.isArray(data) ? data[0] : data;
             const bruto = (valor && typeof valor === "object")
                 ? (valor.agora_servidor || valor.agora || Object.values(valor)[0])
