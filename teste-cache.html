@@ -33222,10 +33222,11 @@ document.addEventListener("DOMContentLoaded", function() {
           </div>
         </div>
         <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">
-          ${p.arquivos.map(a => `<div style="display:flex;align-items:center;gap:6px;background:var(--card);padding:6px 10px;border-radius:6px;border:1px solid var(--line);">
+          ${p.arquivos.map((a, ai) => `<div style="display:flex;align-items:center;gap:6px;background:var(--card);padding:6px 10px;border-radius:6px;border:1px solid var(--line);">
             <span onclick="window.__pilAbrirPreview('${a.url}', '${esc(a.nome)}', '${a.tipo}')" style="font-size:20px;cursor:pointer" title="Clique para visualizar">${a.tipo === 'pdf' ? '📄' : '🖼️'}</span>
             <span onclick="window.__pilAbrirPreview('${a.url}', '${esc(a.nome)}', '${a.tipo}')" style="font-size:12px;font-weight:600;cursor:pointer">${esc(a.nome)}</span>
-            ${(String(p.dono_id) === String(sessao.id) || isAdmin) ? `<button onclick="window.__pilExcluirArquivo('${p.id}', '${a.url}', '${a.path}')" style="background:none;border:none;cursor:pointer;color:var(--muted);padding:0 4px;font-size:14px" title="Apagar arquivo">✕</button>` : ''}
+            ${(String(p.dono_id) === String(sessao.id) || isAdmin) ? `<button onclick="window.__pilRenomearArquivo('${p.id}', ${ai})" style="background:none;border:none;cursor:pointer;color:var(--muted);padding:0 4px;font-size:12px" title="Renomear arquivo">✏️</button>
+            <button onclick="window.__pilExcluirArquivo('${p.id}', '${a.url}', '${a.path}')" style="background:none;border:none;cursor:pointer;color:var(--muted);padding:0 4px;font-size:14px" title="Apagar arquivo">✕</button>` : ''}
           </div>`).join('')}
           
           <button onclick="window.__pilAbrirUpload('${p.id}')" class="btn btn--secondary" style="font-size:11px;padding:6px 12px;border-style:dashed">+ Anexar Arquivo</button>
@@ -33914,6 +33915,75 @@ document.addEventListener("DOMContentLoaded", function() {
       if (sb) await sb.from('kv_store').upsert({ key: 'dv.documentos.v1', value: novasPastas });
       renderPastasDocumentos();
     } catch(e) { console.error(e); alert("Erro ao apagar pasta."); }
+  };
+
+  /* Popup simples de texto (usado para renomear arquivo/pasta) */
+  function _popupTexto(opcoes) {
+    let el = document.getElementById('pilPopupTexto');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'pilPopupTexto';
+      el.style.cssText = 'display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:100000;align-items:center;justify-content:center;padding:20px;';
+      el.innerHTML =
+        '<div style="background:var(--panel,#fff);border-radius:16px;padding:20px;max-width:430px;width:100%;box-shadow:0 20px 50px rgba(0,0,0,.3);box-sizing:border-box">'
+        + '<div id="pilPopupTextoTitulo" style="font-size:17px;font-weight:800;color:var(--text);margin-bottom:6px"></div>'
+        + '<div id="pilPopupTextoSub" style="font-size:12px;line-height:1.5;color:var(--muted);margin-bottom:14px"></div>'
+        + '<input id="pilPopupTextoInput" type="text" maxlength="80" style="width:100%;box-sizing:border-box;padding:12px 14px;border-radius:10px;border:1.5px solid var(--line);background:var(--bg);color:var(--text);font-size:15px;font-family:inherit">'
+        + '<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px">'
+        + '<button type="button" id="pilPopupTextoNao" style="border:1px solid var(--line);background:transparent;color:var(--text);border-radius:10px;padding:10px 16px;font-weight:700;font-size:13px;cursor:pointer">Cancelar</button>'
+        + '<button type="button" id="pilPopupTextoSim" style="border:none;background:var(--accent);color:#fff;border-radius:10px;padding:10px 16px;font-weight:700;font-size:13px;cursor:pointer">Salvar</button>'
+        + '</div></div>';
+      document.body.appendChild(el);
+      el.addEventListener('click', (ev) => { if (ev.target === el) el.style.display = 'none'; });
+      el.querySelector('#pilPopupTextoNao').addEventListener('click', () => { el.style.display = 'none'; });
+      const salvar = () => {
+        const v = String(el.querySelector('#pilPopupTextoInput').value || '').trim();
+        if (!v) { el.querySelector('#pilPopupTextoInput').focus(); return; }
+        el.style.display = 'none';
+        if (typeof el._onSalvar === 'function') el._onSalvar(v);
+      };
+      el.querySelector('#pilPopupTextoSim').addEventListener('click', salvar);
+      el.querySelector('#pilPopupTextoInput').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') salvar(); });
+    }
+    el.querySelector('#pilPopupTextoTitulo').textContent = opcoes.titulo || '';
+    el.querySelector('#pilPopupTextoSub').textContent = opcoes.sub || '';
+    const inp = el.querySelector('#pilPopupTextoInput');
+    inp.value = opcoes.valor || '';
+    el._onSalvar = opcoes.onSalvar;
+    el.style.display = 'flex';
+    setTimeout(() => { try { inp.focus(); inp.select(); } catch(e) {} }, 50);
+  }
+
+  /* Renomeia o arquivo (apenas o nome exibido no card) */
+  window.__pilRenomearArquivo = function(pastaId, indice) {
+    const pastas = JSON.parse(localStorage.getItem('dv.documentos.v1') || '[]');
+    const pasta = pastas.find(p => p.id === pastaId);
+    if (!pasta || !pasta.arquivos || !pasta.arquivos[indice]) return;
+    const arq = pasta.arquivos[indice];
+    _popupTexto({
+      titulo: '✏️ Renomear arquivo',
+      sub: 'Nome que aparece no card da pasta. O arquivo em si não é alterado.',
+      valor: arq.nome,
+      onSalvar: async function(novo) {
+        try {
+          const pastas2 = JSON.parse(localStorage.getItem('dv.documentos.v1') || '[]');
+          const i = pastas2.findIndex(p => p.id === pastaId);
+          if (i < 0) return;
+          const a = pastas2[i].arquivos[indice];
+          if (!a) return;
+          if (!/\.[a-z0-9]{2,5}$/i.test(novo) && a.tipo === 'pdf') novo += '.pdf';
+          a.nome = novo;
+          localStorage.setItem('dv.documentos.v1', JSON.stringify(pastas2));
+          const sb = getSupabase();
+          if (sb) await sb.from('kv_store').upsert({ key: 'dv.documentos.v1', value: pastas2 });
+          renderPastasDocumentos();
+          if (typeof window.mostrarToast === 'function') window.mostrarToast('ok', '✏️ Arquivo renomeado', novo);
+        } catch(e) {
+          console.error('[renomear]', e);
+          alert('Não foi possível renomear: ' + (e.message || e));
+        }
+      }
+    });
   };
 
   window.__pilExcluirArquivo = async function(pastaId, url, path) {
