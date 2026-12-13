@@ -8860,9 +8860,9 @@ const Aircraft = (() => {
             + '<div><dt>Horas no ano</dt><dd'+horasTitulo+'>'+esc(horasTxt)+'</dd></div>'
             + '<div><dt>Horas totais</dt><dd title="'+esc(totalDetalhe)+'">'+esc(totalTxt)+'</dd></div>'
             + '<div><dt>Voos executados</dt><dd title="'+esc(voosDetalhe)+'">'+esc(voosTxt)+'</dd></div>'
+            + '<div><dt>Posição atual</dt><dd style="'+posCls+'" title="'+esc(posTitle)+'">'+esc(posStr)+'</dd></div>'
             + '</dl>';
         })()
-      + '<dl class="aircraft-card__info" style="grid-template-columns:1fr;margin-top:8px"><div><dt>Posição atual</dt><dd style="'+posCls+'" title="'+posTitle+'">'+esc(posStr)+'</dd></div></dl>'
       + (function() {
           var _custos = a.custos_por_ano || {};
           var _anos = Object.keys(_custos).sort().reverse();
