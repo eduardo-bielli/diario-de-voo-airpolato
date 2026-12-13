@@ -8863,27 +8863,19 @@ const Aircraft = (() => {
       + (function(){var __st=(typeof statusEfetivoAeronave==='function')?statusEfetivoAeronave(a.tail,a.status):(a.status||'Em opera\u00e7\u00e3o');var __cls=(typeof statusClassEfetivo==='function')?statusClassEfetivo(__st):statusClass(__st);return '<span class="'+__cls+'">'+esc(__st)+'</span>';})()
       /* Horas totais = histórico cadastrado + horas revisadas */
       + (function() {
-          let minTotalAll = 0;
-          eventosDash.forEach(ev => {
-              if (ev.aeronave_tail !== a.tail) return;
-              (ev.trechos || []).forEach(tr => {
-                  if (tr.revisao?.status === "concluido") {
-                      const tv = tr.revisao.tempo_voo || tr.duracao || "00:00";
-                      const [h, m] = tv.split(":").map(Number);
-                      minTotalAll += (h || 0) * 60 + (m || 0);
-                  }
-              });
-          });
-          const horasHist = Number(a.total_hours) || 0;
-          const minutosTotal = (horasHist * 60) + minTotalAll;
-          let totalTxt = "—";
-          if (minutosTotal > 0) {
-            const h = Math.floor(minutosTotal / 60);
-            const m = Math.round(minutosTotal % 60);
-            totalTxt = (m > 0) ? (h + "h " + String(m).padStart(2,"0") + "min") : (h + " h");
-          }
-          return '<dl class="aircraft-card__info" style="grid-template-columns:1fr 1fr"><div><dt>Horas no ano</dt><dd'+horasTitulo+'>'+esc(horasTxt)+'</dd></div>'
-            + '<div><dt>Horas totais</dt><dd>'+esc(totalTxt)+'</dd></div></dl>';
+          let totalTxt = "0 h", totalDetalhe = "", voosTxt = "0", voosDetalhe = "";
+          try {
+            const _tot = window.horasTotaisAeronave(a);
+            totalTxt = _tot.texto;
+            totalDetalhe = _tot.detalhe;
+            voosTxt = _tot.voosTexto;
+            voosDetalhe = _tot.voosDetalhe;
+          } catch(e) {}
+          return '<dl class="aircraft-card__info" style="grid-template-columns:1fr 1fr">'
+            + '<div><dt>Horas no ano</dt><dd'+horasTitulo+'>'+esc(horasTxt)+'</dd></div>'
+            + '<div><dt>Horas totais</dt><dd title="'+esc(totalDetalhe)+'">'+esc(totalTxt)+'</dd></div>'
+            + '<div><dt>Voos executados</dt><dd title="'+esc(voosDetalhe)+'">'+esc(voosTxt)+'</dd></div>'
+            + '</dl>';
         })()
       + '<dl class="aircraft-card__info" style="grid-template-columns:1fr;margin-top:8px"><div><dt>Posição atual</dt><dd style="'+posCls+'" title="'+posTitle+'">'+esc(posStr)+'</dd></div></dl>'
       + (function() {
@@ -31499,6 +31491,53 @@ window.calcularHorasAnoAeronave = function(tail) {
     return window._fmtMinutosHoras(window.minutosLancadosAno(tail));
 };
 
+/* Horas totais e voos executados da aeronave — FONTE ÚNICA.
+   Horas totais  = histórico cadastrado (total_hours) + horas dos trechos revisados
+   Voos executados = quantidade de trechos revisados (1 trecho = 1 voo; 4 trechos = 4 voos) */
+window.horasTotaisAeronave = function(aeronave) {
+    let a = aeronave;
+    if (typeof a === "string") {
+        const lista = (typeof Aircraft !== "undefined" && Aircraft.get) ? Aircraft.get() : [];
+        a = lista.find(x => x && x.tail === aeronave) || { tail: aeronave };
+    }
+    a = a || {};
+    const tail = a.tail || "";
+    const eventos = (typeof Agenda !== "undefined" && Agenda.getEventos) ? Agenda.getEventos() : [];
+    let minutosRevisados = 0, trechos = 0, eventosExecutados = 0;
+    (eventos || []).forEach(ev => {
+        if (!ev || ev.aeronave_tail !== tail) return;
+        let algum = false;
+        (ev.trechos || []).forEach(tr => {
+            if (!tr || !tr.revisao || tr.revisao.status !== "concluido") return;
+            const tv = String(tr.revisao.tempo_voo || tr.duracao || "00:00");
+            const partes = tv.split(":");
+            const h = parseInt(partes[0], 10) || 0;
+            const m = parseInt(partes[1], 10) || 0;
+            minutosRevisados += h * 60 + m;
+            trechos++;
+            algum = true;
+        });
+        if (algum) eventosExecutados++;
+    });
+    const horasCadastradas = Number(a.total_hours) || Number(a.hours) || 0;
+    const minutosCadastrados = Math.round(horasCadastradas * 60);
+    const minutosTotal = minutosCadastrados + minutosRevisados;
+    return {
+        tail,
+        horasCadastradas,
+        minutosCadastrados,
+        minutosRevisados,
+        minutosTotal,
+        texto: window._fmtMinutosHoras(minutosTotal),
+        detalhe: window._fmtMinutosHoras(minutosCadastrados) + " cadastradas + " + window._fmtMinutosHoras(minutosRevisados) + " revisadas",
+        voos: trechos,
+        voosEventos: eventosExecutados,
+        voosTexto: String(trechos),
+        voosDetalhe: trechos + (trechos === 1 ? " trecho executado" : " trechos executados")
+            + " em " + eventosExecutados + (eventosExecutados === 1 ? " voo" : " voos")
+    };
+};
+
 // Função que força o valor no campo e o mantém lá
 window.forcarHorasAnoNoCampo = function() {
     var el = document.getElementById("acHours");
@@ -32416,7 +32455,17 @@ document.addEventListener("DOMContentLoaded", function() {
             var st = (typeof statusEfetivoAeronave === "function") ? statusEfetivoAeronave(a.tail, a.status) : (a.status || "\u2014");
             var cor = st === "Em opera\u00e7\u00e3o" ? "#30cf8a" : (st === "Em manuten\u00e7\u00e3o" ? "#ff5a5f" : (st === "Indispon\u00edvel" ? "#f2c94c" : "#8fa7bc"));
             
-            var _hTotaisStr = (a.total_hours || a.hours || 0).toString().replace(' h', '') + ' h';
+            var _hTotaisStr = "0 h", _hTotaisDetalhe = "Horas cadastradas";
+            var _voosStr = "0", _voosDetalhe = "Nenhum trecho executado";
+            try {
+              if (typeof window.horasTotaisAeronave === "function") {
+                var _hTot = window.horasTotaisAeronave(a);
+                _hTotaisStr = _hTot.texto;
+                _hTotaisDetalhe = _hTot.detalhe;
+                _voosStr = _hTot.voosTexto;
+                _voosDetalhe = _hTot.voosDetalhe;
+              }
+            } catch(e) {}
             var _hAnoStr = "0 h", _hAnoDetalhe = "Horas lançadas no sistema";
             try {
               if (typeof window.horasAnoTotalAeronave === "function") {
@@ -32467,10 +32516,11 @@ document.addEventListener("DOMContentLoaded", function() {
               '<div class="inicio-aero-card__body">' +
                 '<div style="display:flex; justify-content:space-between; align-items:flex-start; width:100%;"><div><div class="inicio-aero-card__model">' + _e(a.model || "\u2014") + '</div><div class="inicio-aero-card__tail">' + _e(a.tail || "\u2014") + '</div></div><div class="desktop-badge-wrap">' + statusBadge + '</div></div>' +
                 '<div class="aero-info-grid">' +
-                  '<div class="aero-info-item"><span>Horas Totais</span><strong>' + _e(_hTotaisStr) + '</strong></div>' +
+                  '<div class="aero-info-item" title="' + _e(_hTotaisDetalhe) + '"><span>Horas Totais</span><strong>' + _e(_hTotaisStr) + '</strong></div>' +
                   '<div class="aero-info-item" title="' + _e(_hAnoDetalhe) + '"><span>Horas no Ano</span><strong>' + _e(_hAnoStr) + '</strong></div>' +
                   '<div class="aero-info-item"><span>Disponíveis</span><strong>' + _e(_hDispStr) + '</strong></div>' +
                   '<div class="aero-info-item"><span>Venc. CVA</span><strong>' + _e(_vCvaStr) + '</strong></div>' +
+                  '<div class="aero-info-item aero-info-item--full" title="' + _e(_voosDetalhe) + '"><span>Voos Executados</span><strong>' + _e(_voosStr) + '</strong></div>' +
                 '</div>' +
               '</div></div>';
         }).join("");
@@ -35650,6 +35700,12 @@ body #revisaoModal .mobile-revisao-body {
         color: #1a1a1a !important;
         font-weight: 800 !important;
         margin-top: 2px !important;
+    }
+    /* Item que ocupa a linha inteira (ex.: Voos Executados) */
+    .aero-info-item--full {
+        grid-column: 1 / -1 !important;
+        border-top: 1px solid #f1f5f9 !important;
+        padding-top: 8px !important;
     }
 }
 /* No Desktop (Web), esconde a tabela para manter o layout original */
