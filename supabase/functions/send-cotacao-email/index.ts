@@ -215,12 +215,28 @@ function montarHTML({ tipo, cotacao, empresa, link, LOGO_SRC }: any) {
     ? fmtData(cotacao.data_volta) + (cotacao.hora_volta ? " " + esc(cotacao.hora_volta) : "")
     : "—";
 
+  const celTempo = (rotulo: string, valor: string) =>
+    `<td width="50%" style="padding:0 6px;vertical-align:top">
+       <div style="font-size:11px;color:#64748b;text-transform:uppercase;letter-spacing:.05em">${rotulo}</div>
+       <div style="font-size:17px;font-weight:800;color:#0f172a;margin-top:3px;font-variant-numeric:tabular-nums">${esc(valor)} <span style="font-size:11px;font-weight:600;color:#64748b">(estimado)</span></div>
+     </td>`;
+
+  const blocoTempos = (resposta && (resposta.tempo_ida || resposta.tempo_volta))
+    ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:12px">
+         <tr>
+           ${resposta.tempo_ida ? celTempo("Tempo total Ida", resposta.tempo_ida) : ""}
+           ${resposta.tempo_volta ? celTempo("Tempo total Volta", resposta.tempo_volta) : ""}
+         </tr>
+       </table>`
+    : "";
+
   const blocoValor = resposta
     ? `<tr><td colspan="2" style="padding:14px 0 0">
          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f1f5f9;border-radius:10px">
            <tr><td style="padding:14px 16px">
-             <div style="font-size:11px;color:#64748b;text-transform:uppercase;letter-spacing:.05em">Valor estimado</div>
-             <div style="font-size:24px;font-weight:800;color:#0f172a;margin-top:4px">${money(resposta.valor)}</div>
+             ${blocoTempos}
+             <div style="font-size:11px;color:#64748b;text-transform:uppercase;letter-spacing:.05em">Valor estimado (ida e volta)</div>
+${money(resposta.valor)}</div>
              ${resposta.validade ? `<div style="font-size:12px;color:#475569;margin-top:4px">Proposta válida até ${fmtData(resposta.validade)}</div>` : ""}
              ${resposta.obs ? `<div style="font-size:12px;color:#475569;margin-top:8px">Obs.: ${esc(resposta.obs)}</div>` : ""}
              <div style="font-size:12px;color:#64748b;margin-top:8px">Respondido por <strong>${esc(resposta.piloto_nome || "Piloto")}</strong></div>
