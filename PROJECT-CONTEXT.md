@@ -1,3 +1,13 @@
+## ⚠️ REGRA: nunca publicar sem autorização
+
+- **Sempre perguntar antes de publicar** (Netlify, Supabase/Edge Functions ou app) em
+  **qualquer** projeto — Air Polato, Air Locks ou futuros. O Eduardo testa em `localhost`
+  antes e não quer risco de subir algo errado.
+- Fluxo combinado: preparar/espelhar a pasta `deploy/`, rodar as validações, **avisar que está
+  pronto para teste local** e aguardar o "pode publicar".
+- Vale também para republicar função de e-mail sem pedir.
+- Exceção: nada. Se estiver em dúvida, perguntar.
+
 
 
 ## 🚀 Próximos Passos (TODOs para o Futuro)
