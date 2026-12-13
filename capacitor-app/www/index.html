@@ -8791,28 +8791,13 @@ const Aircraft = (() => {
   }
   function cardHTML(a) {
     const media = a.image ? '<img src="'+esc(a.image)+'" alt="'+esc(a.model)+'">' : '<div class="aircraft-card__placeholder">'+Icons.plane+'</div>';
-    /* Posição dinâmica com status colorido */
-    const pos = (typeof Agenda !== "undefined" && Agenda.posicaoAtualAeronave) ? Agenda.posicaoAtualAeronave(a.tail) : null;
-    let posStr = "—";
-    let posCls = "";
-    let posTitle = "";
-    if (pos) {
-      /* Formata usando a preferência do usuário (ICAO ou Nome) */
-      const fmtLocal = (icao) => {
-        if (!icao) return "";
-        return (typeof window._fmtLocalRota === "function") ? window._fmtLocalRota(icao) : icao;
-      };
-      /* Em voo: origem → destino com nomes */
-      if (pos.status === "em-voo" && pos.local && pos.destino) {
-        posStr = fmtLocal(pos.local) + " → " + fmtLocal(pos.destino);
-      } else {
-        posStr = fmtLocal(pos.local);
-      }
-      if (pos.status === "confirmado") { posCls = "color:#0e9e6d;font-weight:800"; posTitle = "Pouso confirmado pelo piloto"; }
-      else if (pos.status === "pendente") { posCls = "color:#f2c94c;font-weight:700"; posTitle = "Aguardando confirmação do piloto"; }
-      else if (pos.status === "em-voo") { posCls = "color:#38a8ff;font-weight:700"; posTitle = "Em voo"; }
-      else { posCls = "color:var(--muted)"; posTitle = "Agendado"; }
-    }
+    /* Posição dinâmica com status colorido (helper único) */
+    const _posInfo = (typeof window.posicaoAeronaveInfo === "function")
+      ? window.posicaoAeronaveInfo(a.tail)
+      : { texto: "—", cor: "var(--muted)", titulo: "" };
+    const posStr = _posInfo.texto;
+    const posTitle = _posInfo.titulo;
+    const posCls = (posStr === "—") ? "color:var(--muted)" : ("color:" + _posInfo.cor + ";font-weight:800");
     /* === Horas voadas (dos voos executados) === */
     let horasTxt = "0 h";
         let horasTitulo = "";
@@ -31491,6 +31476,24 @@ window.calcularHorasAnoAeronave = function(tail) {
     return window._fmtMinutosHoras(window.minutosLancadosAno(tail));
 };
 
+/* Posição atual da aeronave (ICAO ou nome, conforme a preferência) + cor/tooltip do status */
+window.posicaoAeronaveInfo = function(tail) {
+    const pos = (typeof Agenda !== "undefined" && Agenda.posicaoAtualAeronave) ? Agenda.posicaoAtualAeronave(tail) : null;
+    if (!pos) return { texto: "—", cor: "var(--muted)", titulo: "" };
+    const fmtLocal = (icao) => {
+        if (!icao) return "";
+        return (typeof window._fmtLocalRota === "function") ? window._fmtLocalRota(icao) : icao;
+    };
+    const texto = (pos.status === "em-voo" && pos.local && pos.destino)
+        ? fmtLocal(pos.local) + " → " + fmtLocal(pos.destino)
+        : fmtLocal(pos.local);
+    let cor = "var(--muted)", titulo = "Agendado";
+    if (pos.status === "confirmado") { cor = "var(--green, #0e9e6d)"; titulo = "Pouso confirmado pelo piloto"; }
+    else if (pos.status === "pendente") { cor = "var(--yellow, #f2c94c)"; titulo = "Aguardando confirmação do piloto"; }
+    else if (pos.status === "em-voo") { cor = "var(--accent, #38a8ff)"; titulo = "Em voo"; }
+    return { texto: texto || "—", cor, titulo };
+};
+
 /* Horas totais e voos executados da aeronave — FONTE ÚNICA.
    Horas totais  = histórico cadastrado (total_hours) + horas dos trechos revisados
    Voos executados = quantidade de trechos revisados (1 trecho = 1 voo; 4 trechos = 4 voos) */
@@ -32457,6 +32460,15 @@ document.addEventListener("DOMContentLoaded", function() {
             
             var _hTotaisStr = "0 h", _hTotaisDetalhe = "Horas cadastradas";
             var _voosStr = "0", _voosDetalhe = "Nenhum trecho executado";
+            var _posStr = "—", _posCor = "var(--muted)", _posTitulo = "";
+            try {
+              if (typeof window.posicaoAeronaveInfo === "function") {
+                var _posInfo = window.posicaoAeronaveInfo(a.tail);
+                _posStr = _posInfo.texto;
+                _posCor = _posInfo.cor;
+                _posTitulo = _posInfo.titulo;
+              }
+            } catch(e) {}
             try {
               if (typeof window.horasTotaisAeronave === "function") {
                 var _hTot = window.horasTotaisAeronave(a);
@@ -32520,7 +32532,8 @@ document.addEventListener("DOMContentLoaded", function() {
                   '<div class="aero-info-item" title="' + _e(_hAnoDetalhe) + '"><span>Horas no Ano</span><strong>' + _e(_hAnoStr) + '</strong></div>' +
                   '<div class="aero-info-item"><span>Disponíveis</span><strong>' + _e(_hDispStr) + '</strong></div>' +
                   '<div class="aero-info-item"><span>Venc. CVA</span><strong>' + _e(_vCvaStr) + '</strong></div>' +
-                  '<div class="aero-info-item aero-info-item--full" title="' + _e(_voosDetalhe) + '"><span>Voos Executados</span><strong>' + _e(_voosStr) + '</strong></div>' +
+                  '<div class="aero-info-item aero-info-item--tight" title="' + _e(_voosDetalhe) + '"><span>Voos Executados</span><strong>' + _e(_voosStr) + '</strong></div>' +
+                  '<div class="aero-info-item" title="' + _e(_posTitulo) + '"><span>Posição Atual</span><strong style="color:' + _posCor + ' !important">' + _e(_posStr) + '</strong></div>' +
                 '</div>' +
               '</div></div>';
         }).join("");
@@ -35688,6 +35701,8 @@ body #revisaoModal .mobile-revisao-body {
         display: flex !important;
         flex-direction: column !important;
         align-items: flex-start !important;
+        /* rótulos de 2 linhas (ex.: "Voos Executados") não desalinham o valor */
+        justify-content: space-between !important;
     }
     .aero-info-item span {
         font-size: 10px !important;
@@ -35706,6 +35721,11 @@ body #revisaoModal .mobile-revisao-body {
         grid-column: 1 / -1 !important;
         border-top: 1px solid #f1f5f9 !important;
         padding-top: 8px !important;
+    }
+    /* Rótulo longo que precisa caber em 1 linha (ex.: "Voos Executados") */
+    .aero-info-item--tight span {
+        letter-spacing: 0 !important;
+        white-space: nowrap !important;
     }
 }
 /* No Desktop (Web), esconde a tabela para manter o layout original */
