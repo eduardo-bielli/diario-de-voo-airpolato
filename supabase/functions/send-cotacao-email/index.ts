@@ -231,7 +231,7 @@ function montarHTML({ tipo, cotacao, empresa, link, LOGO_SRC }: any) {
     : "";
 
   const blocoValor = resposta
-    ? `<tr><td colspan="2" style="padding:14px 0 0">
+    ? `<tr><td colspan="3" style="padding:14px 0 0">
          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f1f5f9;border-radius:10px">
            <tr><td style="padding:14px 16px">
              ${blocoTempos}
@@ -243,7 +243,7 @@ ${money(resposta.valor)}</div>
            </td></tr>
          </table>
        </td></tr>`
-    : `<tr><td colspan="2" style="padding:14px 0 0">
+    : `<tr><td colspan="3" style="padding:14px 0 0">
          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#fff7ed;border-radius:10px">
            <tr><td style="padding:14px 16px">
              <div style="font-size:11px;color:#9a3412;text-transform:uppercase;letter-spacing:.05em">Valor estimado</div>
@@ -253,7 +253,7 @@ ${money(resposta.valor)}</div>
        </td></tr>`;
 
   const botao = link
-    ? `<tr><td align="center" style="padding:22px 0 4px">
+    ? `<tr><td colspan="3" align="center" style="padding:22px 0 4px">
          <a href="${esc(link)}" style="display:inline-block;background:${esc(corBotao)};color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;padding:12px 22px;border-radius:8px">Abrir cotação</a>
        </td></tr>`
     : "";
