@@ -797,6 +797,10 @@ body.is-offline [data-escrita]::after{content:attr(title);position:absolute}
 .ciclo-fechado-info .val-real{color:var(--green);font-weight:800;font-family:ui-monospace,monospace}
 .ciclo-fechado-badge{display:inline-flex;align-items:center;gap:4px;font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.08em;padding:3px 8px;border-radius:4px;background:rgba(48,207,138,.20);color:var(--green);margin-left:8px}
 .ciclo-aberto-badge{display:inline-flex;align-items:center;gap:4px;font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.08em;padding:3px 8px;border-radius:4px;background:rgba(242,201,76,.20);color:var(--yellow);margin-left:8px}
+/* Ciclo/Ano multi-ciclo: destaque dos valores copiados do ciclo anterior */
+.campo-copiado{border-color:#f2a13b!important;background:rgba(242,161,59,.14)!important;box-shadow:0 0 0 1px rgba(242,161,59,.45)!important}
+.ciclo-copiado-badge{display:inline-flex;align-items:center;gap:4px;font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.06em;padding:3px 8px;border-radius:4px;background:rgba(242,161,59,.20);color:#f2a13b;margin-left:8px}
+.ciclo-aviso-copiados{display:flex;align-items:center;gap:8px;margin:0 0 14px;padding:10px 12px;border-radius:8px;border:1px solid rgba(242,161,59,.55);background:rgba(242,161,59,.12);color:#f2a13b;font-size:12px;font-weight:700}
 
 .trecho__pax{margin-top:12px;padding-top:12px;border-top:1px dashed var(--line)}
 .trecho__pax-head{font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:var(--nav-title-color);font-weight:800;margin-bottom:8px}
@@ -8934,8 +8938,7 @@ const Aircraft = (() => {
     for (const a of list) {
       const el = document.getElementById("manut-" + a.id);
       if (!el) continue;
-      const ciclos = Object.keys(a.custos_por_ano || {});
-      const ano = ciclos.includes(anoAtual) ? anoAtual : (ciclos.sort().reverse()[0] || anoAtual);
+      const ano = window.cicloVigenteChave(a) || anoAtual;
       try {
         const total = await Manutencao.totalComputado(a.id, ano);
         const txt = Fmt.money(total || 0).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
@@ -9034,9 +9037,7 @@ const Aircraft = (() => {
         })()
       + (function() {
           var _custos = a.custos_por_ano || {};
-          var _anos = Object.keys(_custos).sort().reverse();
-          var _anoAtual = String(new Date().getFullYear());
-          var _anoCic = _anos.includes(_anoAtual) ? _anoAtual : _anos[0];
+          var _anoCic = window.cicloVigenteChave(a);
           var _al = _anoCic && _custos[_anoCic] ? _custos[_anoCic].alertas : null;
           
           var _cvaTxt = "—", _cvaCls = "color:var(--muted)";
@@ -9830,8 +9831,14 @@ const Agenda = (() => {
     try {
       const raw = localStorage.getItem("dv.manutencao.v1");
       const data = raw ? JSON.parse(raw) : {};
-      /* Filtra tombstones (ignorado=true) — mesma regra do módulo Manutencao */
-      lista = (data[aeroId + "::" + ano] || []).filter(x => x.ignorado !== true);
+      /* Vários ciclos no mesmo ano: "aero::2026-1", "aero::2026-2"… (+ legado "aero::2026").
+         Filtra tombstones (ignorado=true) — mesma regra do módulo Manutencao */
+      const prefixo = aeroId + "::" + ano;
+      Object.keys(data).forEach(function(k) {
+        if (k === prefixo || k.indexOf(prefixo + "-") === 0) {
+          (data[k] || []).forEach(function(x) { if (x && x.ignorado !== true) lista.push(x); });
+        }
+      });
     } catch(e) { lista = []; }
 
     const r = {
@@ -14814,10 +14821,307 @@ const Locais = (() => {
 
 let __aeronaveEmEdicao = null;
 
+/* ============================================================
+   Ciclo/Ano multi-ciclo (vários ciclos no mesmo ano)
+   ------------------------------------------------------------
+   Chave do ciclo: "2026-1", "2026-2"… (antes era só o ano: "2026").
+   Helpers globais usados por Custos, Manutenção, Dashboard e Alertas.
+   ============================================================ */
+window.ciclosOrdenarChaves = function(chaves) {
+  return (chaves || []).slice().sort(function(a, b) {
+    var pa = String(a).match(/^(\d{4})(?:-(\d+))?$/);
+    var pb = String(b).match(/^(\d{4})(?:-(\d+))?$/);
+    if (pa && pb) {
+      if (pa[1] !== pb[1]) return Number(pa[1]) - Number(pb[1]);
+      return (Number(pa[2]) || 1) - (Number(pb[2]) || 1);
+    }
+    return String(a).localeCompare(String(b));
+  });
+};
+
+window.ciclosAnoDaChave = function(chave) {
+  var m = String(chave == null ? "" : chave).match(/^(\d{4})/);
+  return m ? m[1] : String(chave == null ? "" : chave);
+};
+
+/* Próxima chave livre do ano: 2026-1, 2026-2… */
+window.ciclosProximaChave = function(custos, anoBase) {
+  var max = 0;
+  Object.keys(custos || {}).forEach(function(k) {
+    var m = String(k).match(/^(\d{4})(?:-(\d+))?$/);
+    if (m && m[1] === String(anoBase)) max = Math.max(max, Number(m[2] || 1));
+  });
+  return anoBase + "-" + (max + 1);
+};
+
+/* Data de hoje (yyyy-mm-dd) corrigida pelo relógio do servidor, se disponível */
+window.cicloHojeISO = function() {
+  try {
+    var d = (window.RelogioServidor && window.RelogioServidor.agora) ? window.RelogioServidor.agora() : new Date();
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  } catch(e) {
+    var h = new Date();
+    return h.getFullYear() + "-" + String(h.getMonth() + 1).padStart(2, "0") + "-" + String(h.getDate()).padStart(2, "0");
+  }
+};
+
+window.ciclosSomarDiasISO = function(iso, dias) {
+  try {
+    var p = String(iso || "").split("-");
+    if (p.length !== 3) return "";
+    var d = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+    d.setDate(d.getDate() + (Number(dias) || 0));
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  } catch(e) { return ""; }
+};
+
+/* Chave do ciclo vigente de uma aeronave:
+   1) o ciclo cujo período cobre a data de referência (padrão: hoje)
+   2) senão, o último ciclo aberto
+   3) senão, o último ciclo cadastrado */
+window.cicloVigenteChave = function(aero, dataRefISO) {
+  var custos = (aero && aero.custos_por_ano) || {};
+  var chaves = window.ciclosOrdenarChaves(Object.keys(custos));
+  if (!chaves.length) return null;
+  var hoje = dataRefISO || window.cicloHojeISO();
+  for (var i = 0; i < chaves.length; i++) {
+    var c = custos[chaves[i]];
+    if (!c || !c.periodo) continue;
+    var ini = c.periodo.ini, fim = c.periodo.fim;
+    if (ini && fim && hoje >= ini && hoje <= fim) return chaves[i];
+  }
+  var abertos = chaves.filter(function(k) { return custos[k] && custos[k].status !== "fechado"; });
+  if (abertos.length) return abertos[abertos.length - 1];
+  return chaves[chaves.length - 1];
+};
+
+/* Campos que podem ficar marcados como "copiados do ciclo anterior" */
+window.CICLOS_CAMPOS_COPIADOS = ["ccHsiValor","ccHsiHoras","ccHsiPorHora","ccManHoras","ccManPorHora","ccAlertaCvaData","ccAlertaCvaAviso","ccAlertaHorasLimite","ccAlertaHorasData","ccAlertaHorasAviso"];
+
+window.ciclosCamposCopiados = function(ciclo) {
+  var o = {};
+  window.CICLOS_CAMPOS_COPIADOS.forEach(function(id) { o[id] = true; });
+  if (ciclo && Array.isArray(ciclo.outros) && ciclo.outros.length) o.outros = true;
+  if (ciclo && ciclo.alertas && Array.isArray(ciclo.alertas.custom) && ciclo.alertas.custom.length) o.alerta_custom = true;
+  return o;
+};
+
+window.ciclosQtdCopiados = function(ciclo) {
+  var cc = (ciclo && ciclo.campos_copiados) || {};
+  return Object.keys(cc).filter(function(k) { return cc[k]; }).length;
+};
+
+/* Monta um ciclo novo copiando as configurações (valores) de outro */
+window.ciclosClonar = function(base, opts) {
+  opts = opts || {};
+  base = base || {};
+  var hsi = base.hsi_tbo || {};
+  var man = base.manutencao || {};
+  var al = base.alertas || {};
+  var novo = {
+    periodo: { ini: opts.ini || null, fim: opts.fim || null },
+    hsi_tbo: {
+      valor_total: Number(hsi.valor_total) || 0,
+      horas_revisao: Number(hsi.horas_revisao) || 0,
+      custo_por_hora: Number(hsi.custo_por_hora) || 0,
+      override: !!hsi.override
+    },
+    manutencao: {
+      horas_estimadas_ano: Number(man.horas_estimadas_ano) || 0,
+      custo_por_hora: Number(man.custo_por_hora) || 0,
+      subtotal_anual: Number(man.subtotal_anual) || 0
+    },
+    outros: Array.isArray(base.outros) ? JSON.parse(JSON.stringify(base.outros)) : [],
+    alertas: {
+      cva: { data: (al.cva && al.cva.data) || null, aviso_dias: Number(al.cva && al.cva.aviso_dias) || 30 },
+      horas: {
+        limite: (al.horas && al.horas.limite != null) ? al.horas.limite : null,
+        marco_zero: (al.horas && al.horas.marco_zero) || null,
+        aviso_horas: Number(al.horas && al.horas.aviso_horas) || 20
+      },
+      custom: (al.custom && Array.isArray(al.custom)) ? JSON.parse(JSON.stringify(al.custom)) : []
+    },
+    status: "aberto",
+    origem: opts.origem || "manual",
+    copiado_de: opts.copiadoDe || null,
+    criado_em: new Date().toISOString(),
+    atualizado_em: new Date().toISOString()
+  };
+  if (opts.marcarCopiados) novo.campos_copiados = window.ciclosCamposCopiados(novo);
+  return novo;
+};
+
+/* Migra os ciclos antigos (chave = ano, ex. "2026") para a nova numeração ("2026-1")
+   e os lançamentos da Manutenção indexados por "aeronave::ano". Idempotente. */
+window.migrarCiclosMultiplos = async function() {
+  var mudouAero = false;
+  try {
+    if (typeof Aircraft !== "undefined" && Aircraft.get) {
+      Aircraft.get().forEach(function(aero) {
+        if (!aero || !aero.custos_por_ano || typeof aero.custos_por_ano !== "object") return;
+        var custos = aero.custos_por_ano;
+        Object.keys(custos).forEach(function(k) {
+          if (!/^\d{4}$/.test(k)) return;
+          var novoK = k + "-1";
+          if (!custos[novoK]) custos[novoK] = custos[k];
+          delete custos[k];
+          mudouAero = true;
+        });
+      });
+      if (mudouAero) {
+        try { await Store.saveAircraft(Aircraft.get()); }
+        catch(e) { console.warn("[ciclos] migrar salvar:", e); }
+      }
+    }
+  } catch(e) { console.warn("[ciclos] migrar aeronaves:", e); }
+  try {
+    var raw = localStorage.getItem("dv.manutencao.v1");
+    if (raw) {
+      var data = JSON.parse(raw);
+      var mudouMan = false;
+      Object.keys(data).forEach(function(k) {
+        var m = k.match(/^(.+)::(\d{4})$/);
+        if (!m) return;
+        var novoK = m[1] + "::" + m[2] + "-1";
+        if (!data[novoK]) data[novoK] = data[k];
+        delete data[k];
+        mudouMan = true;
+      });
+      if (mudouMan) localStorage.setItem("dv.manutencao.v1", JSON.stringify(data));
+    }
+  } catch(e) { console.warn("[ciclos] migrar manutenção:", e); }
+  return mudouAero;
+};
+
+/* Virada de ano: se a aeronave tem ciclo(s) mas nenhum do ano corrente, abre o primeiro
+   ciclo do ano copiando o último ciclo (sem destaque — é só mudança de ano). */
+window.ciclosGarantirViradaAno = async function() {
+  try {
+    if (typeof Aircraft === "undefined" || !Aircraft.get) return [];
+    var ano = String(typeof window.anoCorrente === "function" ? window.anoCorrente() : new Date().getFullYear());
+    var lista = Aircraft.get().filter(function(a) { return a && a.ativo !== false; });
+    var mudou = false;
+    var criados = [];
+    lista.forEach(function(aero) {
+      var custos = aero.custos_por_ano;
+      if (!custos || typeof custos !== "object") return;
+      var chaves = Object.keys(custos);
+      if (!chaves.length) return;
+      var jaTemDoAno = chaves.some(function(k) {
+        if (window.ciclosAnoDaChave(k) === ano) return true;
+        var c = custos[k];
+        if (!c || !c.periodo) return false;
+        return String(c.periodo.ini || "").slice(0, 4) === ano || String(c.periodo.fim || "").slice(0, 4) === ano;
+      });
+      if (jaTemDoAno) return;
+      var ord = window.ciclosOrdenarChaves(chaves);
+      var ultima = ord[ord.length - 1];
+      var base = custos[ultima];
+      if (!base) return;
+      var chave = ano + "-1";
+      if (custos[chave]) return;
+      custos[chave] = window.ciclosClonar(base, {
+        ini: ano + "-01-01",
+        fim: ano + "-12-31",
+        origem: "virada_ano",
+        copiadoDe: ultima,
+        marcarCopiados: false
+      });
+      aero.custos_por_ano = custos;
+      mudou = true;
+      criados.push({ aeroId: aero.id, tail: aero.tail || "—", chave: chave, copiadoDe: ultima });
+    });
+    if (mudou) {
+      try { await Store.saveAircraft(Aircraft.get()); }
+      catch(e) { console.warn("[ciclos] virada ano salvar:", e); }
+      console.info("[ciclos] virada de ano — ciclos criados automaticamente:", criados);
+      try { if (window.CiclosAviso) window.CiclosAviso.mostrarViradaAno(criados); } catch(e) {}
+    }
+    return criados;
+  } catch(e) { console.warn("[ciclos] garantir virada ano:", e); return []; }
+};
+
+/* Avisos de ciclo (virada de ano criada automaticamente / novo ciclo após fechamento) */
+window.CiclosAviso = (function() {
+  var _itens = [];
+  function esc(v) { return String(v == null ? "" : v).replace(/[&<>"']/g, function(m) { return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#039;"}[m]; }); }
+  function fmtData(iso) { var p = String(iso || "").split("-"); return p.length === 3 ? p[2] + "/" + p[1] + "/" + p[0] : (iso || "—"); }
+  function fechar() { var m = document.getElementById("ciclosAvisoModal"); if (m) m.classList.remove("is-open"); }
+  function mostrar(opts) {
+    opts = opts || {};
+    var modal = document.getElementById("ciclosAvisoModal");
+    if (!modal) return;
+    var t = document.getElementById("ciclosAvisoTitle");
+    var b = document.getElementById("ciclosAvisoBody");
+    var ok = document.getElementById("ciclosAvisoOkBtn");
+    var rev = document.getElementById("ciclosAvisoRevisarBtn");
+    if (t) t.textContent = opts.titulo || "Aviso";
+    _itens = Array.isArray(opts.itens) ? opts.itens.slice() : [];
+    if (b) {
+      b.innerHTML = (opts.intro ? '<p style="margin:0 0 10px">' + opts.intro + '</p>' : '')
+        + _itens.map(function(it) {
+            return '<div style="padding:8px 10px;border:1px solid var(--line);border-radius:8px;margin-bottom:8px">' + it.html + '</div>';
+          }).join("");
+    }
+    if (ok) ok.textContent = opts.okLabel || "OK";
+    if (rev) {
+      rev.textContent = opts.revisarLabel || "Revisar valores";
+      rev.style.display = _itens.some(function(it) { return it.aeroId && it.chave; }) ? "" : "none";
+    }
+    if (!modal.dataset.bound) {
+      modal.dataset.bound = "1";
+      var okBtn = document.getElementById("ciclosAvisoOkBtn");
+      var revBtn = document.getElementById("ciclosAvisoRevisarBtn");
+      if (okBtn) okBtn.addEventListener("click", fechar);
+      if (revBtn) revBtn.addEventListener("click", function() {
+        var it = _itens.filter(function(x) { return x.aeroId && x.chave; })[0];
+        fechar();
+        if (!it) return;
+        try {
+          if (typeof Custos !== "undefined" && Custos.abrir) {
+            window.__aeronaveEmEdicao = it.aeroId;
+            Custos.abrir(it.aeroId);
+            if (Custos.abrirCiclo) Custos.abrirCiclo(it.chave);
+          }
+        } catch(e) { console.warn("[CiclosAviso] revisar:", e); }
+      });
+    }
+    modal.classList.add("is-open");
+  }
+  function mostrarViradaAno(criados) {
+    if (!criados || !criados.length) return;
+    var anos = {};
+    criados.forEach(function(c) { anos[window.ciclosAnoDaChave(c.chave)] = true; });
+    var ano = Object.keys(anos)[0] || "";
+    mostrar({
+      titulo: "🗓️ Novo ciclo do ano aberto automaticamente",
+      intro: "Na virada de ano o sistema abriu o ciclo " + esc(ano) + " automaticamente (data do servidor) com os mesmos valores do último ciclo. Como é apenas a mudança de ano, os valores já estão confirmados — confira se necessário.",
+      itens: criados.map(function(c) {
+        return { aeroId: c.aeroId, chave: c.chave, html: "<b>" + esc(c.tail) + "</b> — Ciclo <b>" + esc(c.chave) + "</b> (" + fmtData(c.chave.slice(0, 4) + "-01-01") + " a " + fmtData(c.chave.slice(0, 4) + "-12-31") + "), copiado de " + esc(c.copiadoDe || "—") + "." };
+      }),
+      okLabel: "OK"
+    });
+  }
+  function mostrarAposFechamento(info) {
+    if (!info) return;
+    mostrar({
+      titulo: "✅ Ciclo " + info.chaveFechada + " fechado",
+      intro: "O novo ciclo já foi aberto com as informações do ciclo anterior copiadas. <b>Verifique os valores reais do novo ciclo</b> — os campos copiados ficam destacados até você digitar por cima.",
+      itens: [{ aeroId: info.aeroId, chave: info.chaveNova, html: "<b>" + esc(info.tail) + "</b> — Ciclo <b>" + esc(info.chaveNova) + "</b> aberto (" + fmtData(info.ini) + " a " + fmtData(info.fim) + "), copiado de " + esc(info.chaveFechada) + "." }],
+      okLabel: "Agora não",
+      revisarLabel: "Revisar valores do novo ciclo"
+    });
+  }
+  return { mostrar: mostrar, fechar: fechar, mostrarViradaAno: mostrarViradaAno, mostrarAposFechamento: mostrarAposFechamento };
+})();
+
 const Custos = (() => {
   let aeronaveId = null;
   let cicloAnoAtual = null;
   let outrosBuffer = [];
+  let _copiadosAtuais = {};     /* campos copiados do ciclo anterior ainda não conferidos */
+  let _metaCopiaNovo = null;    /* origem/copiado_de de um ciclo novo clonado */
+  const TOOLTIP_COPIADO = "Valor copiado do ciclo anterior — ajuste para os valores reais";
 
   function fmtBR(v) {
     if (v === null || v === undefined || isNaN(v)) return "R$ 0,00";
@@ -14877,6 +15181,10 @@ const Custos = (() => {
       const badge = fechado
         ? '<span class="ciclo-fechado-badge">✓ Fechado</span>'
         : '<span class="ciclo-aberto-badge">⏳ Aberto</span>';
+      const copiadosRestantes = window.ciclosQtdCopiados(c);
+      const badgeCopiados = copiadosRestantes
+        ? '<span class="ciclo-copiado-badge" title="Valores copiados do ciclo anterior — abra o ciclo e confira os campos destacados">📋 valores copiados — conferir (' + copiadosRestantes + ')</span>'
+        : '';
 
       let infoExtra = '';
       if (fechado) {
@@ -14932,7 +15240,7 @@ const Custos = (() => {
           + '<button class="btn btn--danger" data-action="del-ciclo" data-ano="' + esc(ano) + '">Excluir</button>';
       return '<div class="list__row" style="padding:14px 0;align-items:flex-start">'
         + '<div style="flex:1;min-width:0">'
-        + '<strong style="font-size:15px">Ciclo ' + esc(ano) + badge + '</strong>'
+        + '<strong style="font-size:15px">Ciclo ' + esc(ano) + badge + badgeCopiados + '</strong>'
         + (fechado ? '' : '<br>') + infoExtra
         + '</div>'
         + '<div class="list__row-actions" style="flex-direction:column;gap:6px">'
@@ -14974,20 +15282,40 @@ const Custos = (() => {
     g("ccTotal").textContent = fmtBR(total);
   }
 
-  function abrirCiclo(ano = null) {
+  function abrirCiclo(ano = null, opts) {
+    opts = opts || {};
     const aero = aeroAtual();
     if (!aero) return;
     cicloAnoAtual = ano;
     const g = (id) => document.getElementById(id);
     const custos = getCustos(aero);
-    const c = ano ? (custos[ano] || {}) : {};
     const ehNovo = !ano;
+    let c = {};
+    _metaCopiaNovo = null;
+    if (ehNovo) {
+      /* Ciclo novo: já vem copiando os valores do ciclo anterior */
+      const chaves = window.ciclosOrdenarChaves(Object.keys(custos));
+      const baseChave = opts.cloneDe || (chaves.length ? chaves[chaves.length - 1] : null);
+      if (baseChave && custos[baseChave]) {
+        c = window.ciclosClonar(custos[baseChave], {
+          ini: opts.ini || null,
+          fim: opts.fim || null,
+          origem: opts.origem || "manual",
+          copiadoDe: baseChave,
+          marcarCopiados: opts.marcarCopiados === true
+        });
+        _metaCopiaNovo = { origem: opts.origem || "manual", copiado_de: baseChave };
+      }
+    } else {
+      c = custos[ano] || {};
+    }
+    _copiadosAtuais = (c && c.campos_copiados) ? JSON.parse(JSON.stringify(c.campos_copiados)) : {};
 
-    g("custosCicloTitle").textContent = ehNovo ? "Adicionar ciclo" : ("Editar ciclo " + ano);
+    g("custosCicloTitle").textContent = ehNovo ? "Abrir novo ciclo" : ("Editar ciclo " + ano);
     g("custosCicloSub").textContent = aero.tail + " — " + aero.model;
     g("ccDeleteBtn").hidden = ehNovo;
 
-    const anoAtual = new Date().getFullYear();
+    const anoAtual = (typeof window.anoCorrente === "function") ? window.anoCorrente() : new Date().getFullYear();
     g("ccIni").value = c.periodo?.ini || (anoAtual + "-01-01");
     g("ccFim").value = c.periodo?.fim || (anoAtual + "-12-31");
 
@@ -15004,13 +15332,8 @@ const Custos = (() => {
     outrosBuffer = Array.isArray(c.outros) ? JSON.parse(JSON.stringify(c.outros)) : [];
     renderOutros();
 
-    /* === Alertas === */
+    /* === Alertas (o ciclo novo já vem com os alertas clonados junto) === */
     let alertasBase = c.alertas || {};
-    if (ehNovo) {
-      const anos = Object.keys(custos).sort().reverse();
-      const cloneDe = anos.length > 0 ? custos[anos[0]] : null;
-      if (cloneDe && cloneDe.alertas) alertasBase = cloneDe.alertas;
-    }
     g("ccAlertaCvaData").value = alertasBase.cva?.data || "";
     g("ccAlertaCvaAviso").value = String(alertasBase.cva?.aviso_dias || 30);
     g("ccAlertaHorasLimite").value = alertasBase.horas?.limite ?? "";
@@ -15020,7 +15343,85 @@ const Custos = (() => {
     renderAlertaCustom();
 
     atualizarTotal();
+    _aplicarDestaqueCopiados();
     g("custosCicloModal").classList.add("is-open");
+  }
+
+  /* Botão "+ Abrir novo ciclo": cria o próximo ciclo do ano corrente copiando o último ciclo.
+     Mesmo ano do ciclo anterior  → valores destacados (precisam de conferência).
+     Ano diferente (virada de ano / recriar o ciclo do ano) → sem destaque. */
+  function abrirNovoCiclo() {
+    const aero = aeroAtual();
+    if (!aero) return;
+    const custos = getCustos(aero);
+    const chaves = window.ciclosOrdenarChaves(Object.keys(custos));
+    const ultima = chaves.length ? chaves[chaves.length - 1] : null;
+    const anoHoje = String((typeof window.anoCorrente === "function") ? window.anoCorrente() : new Date().getFullYear());
+    const anoBase = ultima ? window.ciclosAnoDaChave(ultima) : null;
+    const ehViradaAno = !!(anoBase && anoBase !== anoHoje);
+    const ini = ehViradaAno ? (anoHoje + "-01-01") : window.cicloHojeISO();
+    const fim = anoHoje + "-12-31";
+    abrirCiclo(null, {
+      cloneDe: ultima || undefined,
+      ini: ini,
+      fim: fim,
+      origem: ehViradaAno ? "virada_ano" : "manual",
+      marcarCopiados: !ehViradaAno
+    });
+  }
+
+  function _conferirCopiado(chave) {
+    if (!_copiadosAtuais || !_copiadosAtuais[chave]) return;
+    delete _copiadosAtuais[chave];
+    _aplicarDestaqueCopiados();
+  }
+
+  /* Destaque laranja + tooltip nos campos copiados do ciclo anterior que ainda não foram conferidos */
+  function _aplicarDestaqueCopiados() {
+    const g = (id) => document.getElementById(id);
+    window.CICLOS_CAMPOS_COPIADOS.forEach(function(id) {
+      const el = g(id);
+      if (!el) return;
+      const marcado = !!_copiadosAtuais[id];
+      el.classList.toggle("campo-copiado", marcado);
+      if (marcado) el.title = TOOLTIP_COPIADO;
+      else if (el.title === TOOLTIP_COPIADO) el.title = "";
+      if (!el.dataset.copiadoBound) {
+        el.dataset.copiadoBound = "1";
+        el.addEventListener("input", function() { _conferirCopiado(id); });
+        el.addEventListener("change", function() { _conferirCopiado(id); });
+      }
+    });
+    [["outros", "#ccOutrosLista"], ["alerta_custom", "#ccAlertaCustomLista"]].forEach(function(par) {
+      const grupo = par[0], sel = par[1];
+      const marcado = !!_copiadosAtuais[grupo];
+      document.querySelectorAll(sel + " input, " + sel + " select").forEach(function(el) {
+        el.classList.toggle("campo-copiado", marcado);
+        if (marcado) el.title = TOOLTIP_COPIADO;
+        else if (el.title === TOOLTIP_COPIADO) el.title = "";
+      });
+      const box = document.querySelector(sel);
+      if (box && !box.dataset.copiadoBound) {
+        box.dataset.copiadoBound = "1";
+        const fn = function() { _conferirCopiado(grupo); };
+        box.addEventListener("input", fn);
+        box.addEventListener("change", fn);
+      }
+    });
+    const aviso = g("ccAvisoCopiados");
+    if (aviso) {
+      const restam = window.ciclosQtdCopiados({ campos_copiados: _copiadosAtuais });
+      let de = null;
+      try {
+        const aeroAt = aeroAtual();
+        if (cicloAnoAtual && aeroAt && aeroAt.custos_por_ano && aeroAt.custos_por_ano[cicloAnoAtual]) de = aeroAt.custos_por_ano[cicloAnoAtual].copiado_de || null;
+        if (!de && _metaCopiaNovo) de = _metaCopiaNovo.copiado_de || null;
+      } catch(e) {}
+      aviso.style.display = restam ? "" : "none";
+      aviso.innerHTML = restam
+        ? "⚠ Valores copiados do ciclo anterior" + (de ? " (" + esc(de) + ")" : "") + " — confira e ajuste os campos destacados. Faltam " + restam + " campo" + (restam > 1 ? "s" : "") + "."
+        : "";
+    }
   }
 
   function renderOutros() {
@@ -15123,10 +15524,18 @@ const Custos = (() => {
     const custos = getCustos(aero);
     const ini = g("ccIni").value;
     const fim = g("ccFim").value;
-    const chave = cicloAnoAtual || (ini ? ini.slice(0,4) : new Date().getFullYear().toString());
+    if (!ini || !fim) { alert("Informe o início e o fim do ciclo."); return; }
+    if (fim < ini) { alert("A data de fim não pode ser antes do início do ciclo."); return; }
+    /* Chave: "2026-1", "2026-2"… (ciclo novo = próximo número livre do ano do início) */
+    let chave = cicloAnoAtual;
+    if (!chave) {
+      const anoBase = window.ciclosAnoDaChave(ini) || String((typeof window.anoCorrente === "function") ? window.anoCorrente() : new Date().getFullYear());
+      chave = window.ciclosProximaChave(custos, anoBase);
+    }
     if (custos[chave] && !cicloAnoAtual) {
       if (!confirm("Já existe um ciclo com esta chave. Sobrescrever?")) return;
     }
+    const existente = custos[chave] || null;
     const ciclo = {
       periodo: { ini, fim },
       hsi_tbo: {
@@ -15153,16 +15562,40 @@ const Custos = (() => {
         },
         custom: alertasCustomBuffer.slice()
       },
-      criado_em: custos[chave]?.criado_em || new Date().toISOString(),
+      status: existente?.status || "aberto",
+      origem: existente?.origem || (_metaCopiaNovo && _metaCopiaNovo.origem) || "manual",
+      copiado_de: existente?.copiado_de || (_metaCopiaNovo && _metaCopiaNovo.copiado_de) || null,
+      criado_em: existente?.criado_em || new Date().toISOString(),
       atualizado_em: new Date().toISOString()
     };
+    /* Preserva dados do fechamento, se o ciclo já foi fechado alguma vez */
+    if (existente) {
+      ["horas_reais", "fechado_em", "fechado_por"].forEach(function(k) { if (existente[k] !== undefined) ciclo[k] = existente[k]; });
+      if (existente.manutencao && existente.manutencao.custo_real != null) {
+        ciclo.manutencao.custo_real = existente.manutencao.custo_real;
+        ciclo.manutencao.custo_real_por_hora = existente.manutencao.custo_real_por_hora;
+      }
+      if (existente.hsi_tbo && existente.hsi_tbo.custo_real != null) {
+        ciclo.hsi_tbo.custo_real = existente.hsi_tbo.custo_real;
+        ciclo.hsi_tbo.custo_real_por_hora = existente.hsi_tbo.custo_real_por_hora;
+      }
+    }
+    /* Campos copiados que ainda não foram conferidos continuam destacados */
+    const restantes = Object.keys(_copiadosAtuais || {}).filter(function(k) { return _copiadosAtuais[k]; });
+    if (restantes.length) {
+      ciclo.campos_copiados = {};
+      restantes.forEach(function(k) { ciclo.campos_copiados[k] = true; });
+    }
     custos[chave] = ciclo;
     aero.custos_por_ano = custos;
     await salvarAeronave();
+    _copiadosAtuais = {};
+    _metaCopiaNovo = null;
     g("custosCicloModal").classList.remove("is-open");
     renderLista();
     atualizarResumoBotao();
     try { if (typeof Alertas !== "undefined" && Alertas.render) Alertas.render(); } catch(e) {}
+    try { if (typeof CiclosPage !== "undefined" && CiclosPage.render) CiclosPage.render(); } catch(e) {}
   }
 
   async function excluirCiclo(ano) {
@@ -15185,8 +15618,8 @@ const Custos = (() => {
     const custos = aero.custos_por_ano || {};
     const anos = Object.keys(custos);
     if (!anos.length) { el.textContent = "Nenhum ciclo"; return; }
-    const anoAtual = new Date().getFullYear().toString();
-    const atual = custos[anoAtual] || custos[anos.sort().reverse()[0]];
+    const chaveVig = window.cicloVigenteChave(aero);
+    const atual = (chaveVig && custos[chaveVig]) || custos[window.ciclosOrdenarChaves(anos).pop()];
     const total = calcularTotal(atual);
     el.textContent = anos.length + " ciclo" + (anos.length > 1 ? "s" : "") + " · " + fmtBR(total) + "/h";
   }
@@ -15218,8 +15651,13 @@ const Custos = (() => {
     const custos = getCustos(aero);
     const ciclo = custos[cicloFechandoAno];
     if (!ciclo) return;
-    const horas = calcularHorasRevisadas(aero, ciclo);
     const g = (id) => document.getElementById(id);
+    /* Soma as horas até a data de saída para a manutenção (fim do ciclo), se já informada */
+    const dataManut = (g("fcDataManutencao") || {}).value || "";
+    const cicloCalc = (dataManut && ciclo.periodo && dataManut < (ciclo.periodo.fim || ""))
+      ? { ...ciclo, periodo: { ...ciclo.periodo, fim: dataManut } }
+      : ciclo;
+    const horas = calcularHorasRevisadas(aero, cicloCalc);
     g("fcHorasReais").value = horas.toFixed(1);
     /* Info de quantos trechos foram contados */
     const info = g("fcRecalcInfo");
@@ -15242,6 +15680,22 @@ const Custos = (() => {
     const g = (id) => document.getElementById(id);
     g("fecharCicloTitle").textContent = "Fechar ciclo " + ano;
     g("fecharCicloSub").textContent = aero.tail + " · " + (ciclo.periodo ? (formatDDMM(ciclo.periodo.ini) + " a " + formatDDMM(ciclo.periodo.fim)) : "sem período");
+
+    /* Datas de fechamento (saída para manutenção) e início do próximo ciclo (retorno) */
+    const hojeISO = window.cicloHojeISO();
+    const perIni = ciclo.periodo?.ini || "";
+    const perFim = ciclo.periodo?.fim || "";
+    const dataManutPadrao = (hojeISO >= perIni && hojeISO <= perFim) ? hojeISO : (perFim || hojeISO);
+    g("fcDataManutencao").value = dataManutPadrao;
+    g("fcDataRetorno").value = window.ciclosSomarDiasISO(dataManutPadrao, 1);
+    if (!g("fcDataManutencao").dataset.bound) {
+      g("fcDataManutencao").dataset.bound = "1";
+      g("fcDataManutencao").addEventListener("change", function() {
+        const ret = g("fcDataRetorno");
+        const manut = g("fcDataManutencao").value || "";
+        if (manut && (!ret.value || ret.value <= manut)) ret.value = window.ciclosSomarDiasISO(manut, 1);
+      });
+    }
 
     /* Preenche campos */
     const manHoras = ciclo.manutencao?.horas_estimadas_ano || 0;
@@ -15330,6 +15784,17 @@ const Custos = (() => {
     const custos = getCustos(aero);
     const ciclo = custos[cicloFechandoAno];
     if (!ciclo) return;
+    const chaveFechada = cicloFechandoAno;
+
+    const dataManut = g("fcDataManutencao").value || "";
+    const dataRetorno = g("fcDataRetorno").value || "";
+    if (!dataManut) { alert("Informe a data de saída para a manutenção (fim deste ciclo)."); return; }
+    if (!dataRetorno) { alert("Informe a data de retorno da manutenção (início do próximo ciclo)."); return; }
+    if (ciclo.periodo && ciclo.periodo.ini && dataManut < ciclo.periodo.ini) {
+      alert("A data de saída (" + formatDDMM(dataManut) + ") não pode ser antes do início do ciclo (" + formatDDMM(ciclo.periodo.ini) + ").");
+      return;
+    }
+    if (dataRetorno < dataManut) { alert("A data de retorno não pode ser antes da saída para a manutenção."); return; }
 
     const horasReais = Number(g("fcHorasReais").value) || 0;
     const manReal = parseValorBR(g("fcManReal").value);
@@ -15337,16 +15802,14 @@ const Custos = (() => {
     if (horasReais <= 0) { alert("Informe as horas reais voadas no período."); return; }
     if (manReal <= 0) { alert("Informe o custo real de manutenção."); return; }
 
-    /* Soma outros por hora (fixos) */
-    let outrosHora = 0;
-    if (Array.isArray(ciclo.outros)) ciclo.outros.forEach(o => { outrosHora += Number(o.valor_por_hora) || 0; });
-
     const realManPorHora = manReal / horasReais;
     const realHsiPorHora = Number(ciclo.hsi_tbo?.custo_por_hora) || 0;
     const hsiEstimadoNoCiclo = realHsiPorHora * horasReais;
 
-    custos[cicloFechandoAno] = {
+    /* 1) Fecha o ciclo atual: o período termina na data de saída para a manutenção */
+    custos[chaveFechada] = {
       ...ciclo,
+      periodo: { ...(ciclo.periodo || {}), ini: ciclo.periodo?.ini || null, fim: dataManut },
       status: "fechado",
       horas_reais: horasReais,
       manutencao: {
@@ -15363,11 +15826,34 @@ const Custos = (() => {
       fechado_por: Session.get().id || "local-admin"
     };
 
+    /* 2) Já abre o próximo ciclo do mesmo ano copiando os valores deste (para conferir) */
+    const anoBase = window.ciclosAnoDaChave(dataRetorno) || window.ciclosAnoDaChave(chaveFechada);
+    const chaveNova = window.ciclosProximaChave(custos, anoBase);
+    const fimNovo = anoBase + "-12-31";
+    custos[chaveNova] = window.ciclosClonar(custos[chaveFechada], {
+      ini: dataRetorno,
+      fim: fimNovo,
+      origem: "fechamento",
+      copiadoDe: chaveFechada,
+      marcarCopiados: true
+    });
+
     aero.custos_por_ano = custos;
     await salvarAeronave();
     g("fecharCicloModal").classList.remove("is-open");
     renderLista();
     atualizarResumoBotao();
+    try { if (typeof Alertas !== "undefined" && Alertas.render) Alertas.render(); } catch(e) {}
+    try { if (typeof CiclosPage !== "undefined" && CiclosPage.render) CiclosPage.render(); } catch(e) {}
+    try {
+      if (window.CiclosAviso && window.CiclosAviso.mostrarAposFechamento) {
+        window.CiclosAviso.mostrarAposFechamento({
+          aeroId: aero.id, tail: aero.tail || "—",
+          chaveFechada: chaveFechada, chaveNova: chaveNova,
+          ini: dataRetorno, fim: fimNovo
+        });
+      }
+    } catch(e) {}
     cicloFechandoAno = null;
   }
 
@@ -15385,7 +15871,7 @@ const Custos = (() => {
   }
 
   return {
-    abrir, abrirCiclo, salvarCiclo, excluirCiclo, atualizarTotal, atualizarResumoBotao, adicionarOutro,
+    abrir, abrirCiclo, abrirNovoCiclo, salvarCiclo, excluirCiclo, atualizarTotal, atualizarResumoBotao, adicionarOutro,
     abrirFechamento, salvarFechamento, reabrirCiclo, atualizarTotalFechamento, recalcularHoras, calcularHorasRevisadas,
     getCicloPorAno: (aero, ano) => (aero?.custos_por_ano || {})[ano] || null,
     calcularTotal,
@@ -15574,7 +16060,7 @@ const Executados = (() => {
     const aeros = (typeof Aircraft !== "undefined" && Aircraft.get) ? Aircraft.get() : [];
     aeros.forEach(a => {
       if (a.custos_por_ano) {
-        Object.keys(a.custos_por_ano).forEach(ano => anos.add(String(ano)));
+        Object.keys(a.custos_por_ano).forEach(ano => anos.add(window.ciclosAnoDaChave ? window.ciclosAnoDaChave(ano) : String(ano).split("-")[0]));
       }
     });
 
@@ -18262,10 +18748,8 @@ const Alertas = (() => {
     _aerosDash.forEach(function(aero) {
       if (aero.ativo === false) return;
       const _custos = aero.custos_por_ano || {};
-      const _anos = Object.keys(_custos).sort().reverse();
-      if (!_anos.length) return;
-      const _anoAtual = String(new Date().getFullYear());
-      const _anoCic = _anos.includes(_anoAtual) ? _anoAtual : _anos[0];
+      const _anoCic = window.cicloVigenteChave(aero);
+      if (!_anoCic) return;
       const _al = _custos[_anoCic] && _custos[_anoCic].alertas;
       if (!_al) return;
       
@@ -21945,12 +22429,16 @@ window.FinanceiroTripulacaoPage = (function() {
       if (!porPiloto[pid].meses[mes]) porPiloto[pid].meses[mes] = { despesas: [] };
       porPiloto[pid].meses[mes].despesas.push(d);
     });
-    // Ordenar despesas dentro do mês por data asc + totais por moeda
+    // Ordenar despesas dentro do mês: mais nova primeiro (empate → criada por último primeiro)
     Object.keys(porPiloto).forEach(function(pid) {
       var doPiloto = [];
       Object.keys(porPiloto[pid].meses).forEach(function(m) {
         var mes = porPiloto[pid].meses[m];
-        mes.despesas.sort(function(a, b) { return String(a.data).localeCompare(String(b.data)); });
+        mes.despesas.sort(function(a, b) {
+          var c = String(b.data || "").localeCompare(String(a.data || ""));
+          if (c !== 0) return c;
+          return String(b.criado_em || "").localeCompare(String(a.criado_em || ""));
+        });
         mes.totais = somarPorMoeda(mes.despesas, "valor");
         doPiloto = doPiloto.concat(mes.despesas);
       });
@@ -23482,6 +23970,8 @@ window.DVOffline = (function() {
       try { if (typeof Solicitantes !== "undefined" && Solicitantes.load) await Solicitantes.load(); } catch(e) {}
       try { await Locais.load(); } catch(e) {}
       try { await Aircraft.load(); } catch(e) {}
+      try { if (window.migrarCiclosMultiplos) await window.migrarCiclosMultiplos(); } catch(e) {}
+      try { if (window.ciclosGarantirViradaAno) await window.ciclosGarantirViradaAno(); } catch(e) {}
       try { if (typeof Manutencao !== "undefined" && Manutencao.popularSelects) Manutencao.popularSelects(); } catch(e) {}
       try { if (typeof Disponibilidade !== "undefined" && Disponibilidade.init) await Disponibilidade.init(); } catch(e) {}
 
@@ -23534,10 +24024,12 @@ const CiclosPage = (() => {
     box.innerHTML = '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px">'
       + lista.map(a => {
           const custos = a.custos_por_ano || {};
-          const anos = Object.keys(custos).sort().reverse();
-          const anoAtual = new Date().getFullYear().toString();
-          const cicloAtual = custos[anoAtual];
+          const anos = window.ciclosOrdenarChaves(Object.keys(custos)).reverse();
+          const anoAtual = String((typeof window.anoCorrente === "function") ? window.anoCorrente() : new Date().getFullYear());
+          const chaveVig = window.cicloVigenteChave(a);
+          const cicloAtual = chaveVig ? custos[chaveVig] : null;
           const temCiclo = !!cicloAtual;
+          const temDoAno = Object.keys(custos).some(k => window.ciclosAnoDaChave(k) === anoAtual);
           return '<article style="background:var(--card);border:1px solid var(--line);border-left:4px solid ' + (a.color||'#3b82f6') + ';border-radius:12px;padding:14px;cursor:pointer;transition:transform .12s"'
             + ' onmouseover="this.style.transform=\'scale(1.02)\'" onmouseout="this.style.transform=\'scale(1)\'"'
             + ' onclick="CiclosPage.abrir(\'' + esc(a.id) + '\')">'
@@ -23546,7 +24038,8 @@ const CiclosPage = (() => {
             +   '<span style="font-size:11px;color:var(--muted)">' + anos.length + ' ciclo' + (anos.length === 1 ? '' : 's') + '</span>'
             + '</div>'
             + '<div style="font-size:14px;font-weight:700;color:var(--text);margin-bottom:4px">' + esc(a.model||'—') + '</div>'
-            + '<div style="font-size:11px;color:var(--muted)">' + (temCiclo ? 'Ciclo ' + anoAtual + ' cadastrado' : 'Sem ciclo ' + anoAtual) + '</div>'
+            + '<div style="font-size:11px;color:var(--muted)">' + (temCiclo ? ('Ciclo ' + esc(chaveVig) + (cicloAtual.status === "fechado" ? ' (fechado)' : ' em aberto')) : 'Sem ciclo ' + anoAtual) + (temCiclo && window.ciclosQtdCopiados(cicloAtual) ? ' · <span style="color:#f2a13b;font-weight:700">⚠ valores copiados</span>' : '') + '</div>'
+            + (!temDoAno ? '<div style="margin-top:8px"><button type="button" class="btn btn--secondary" style="width:100%;padding:8px;font-size:12px" onclick="event.stopPropagation();CiclosPage.abrirNovo(\'' + esc(a.id) + '\')">➕ Abrir ciclo ' + esc(anoAtual) + ' manualmente</button></div>' : '')
             + '<div style="margin-top:10px"><button class="btn btn--secondary" style="width:100%;padding:8px;font-size:12px">⚙ Gerenciar</button></div>'
             + '</article>';
         }).join("")
@@ -23563,7 +24056,20 @@ const CiclosPage = (() => {
     Custos.abrir(aeroId);
   }
 
-  return { render, abrir };
+  /* Abertura manual de um ciclo (ex.: depois de excluir o ciclo criado automaticamente) */
+  function abrirNovo(aeroId) {
+    if (typeof Custos === "undefined" || !Custos.abrir) {
+      alert("Módulo de custos não disponível.");
+      return;
+    }
+    window.__aeronaveEmEdicao = aeroId;
+    Custos.abrir(aeroId);
+    setTimeout(function() {
+      try { if (Custos.abrirNovoCiclo) Custos.abrirNovoCiclo(); } catch(e) { console.warn("[Ciclos] abrirNovo:", e); }
+    }, 40);
+  }
+
+  return { render, abrir, abrirNovo };
 })();
 
 /* ============ RENDER: CUSTOS POR AERONAVE (gráfico) ============ */
@@ -28810,6 +29316,9 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
   await Locais.load();
   await Aircraft.load();
+  /* Ciclo/Ano multi-ciclo: migra chaves antigas (2026 -> 2026-1) e abre o ciclo na virada de ano */
+  try { if (window.migrarCiclosMultiplos) await window.migrarCiclosMultiplos(); } catch(e) { console.warn("[boot] migrarCiclosMultiplos:", e); }
+  try { if (window.ciclosGarantirViradaAno) await window.ciclosGarantirViradaAno(); } catch(e) { console.warn("[boot] ciclosGarantirViradaAno:", e); }
   if (typeof ModelosAeronave !== "undefined" && ModelosAeronave.initListeners) setTimeout(() => ModelosAeronave.initListeners(), 300);
   Theme.liveUpdateFromInputs();
   Session.applyUI();
@@ -29412,16 +29921,7 @@ Router.init();
     Custos.abrir(window.__aeronaveEmEdicao);
   }); }
   document.getElementById("custosAnoAddBtn").addEventListener("click", () => {
-    const aero = Aircraft.get().find(a => a.id === window.__aeronaveEmEdicao);
-    const custos = aero?.custos_por_ano || {};
-    const anos = Object.keys(custos).map(Number).sort((a,b) => b-a);
-    const proximo = anos.length ? String(anos[0] + 1) : String(new Date().getFullYear());
-    Custos.abrirCiclo(null);
-    setTimeout(() => {
-      const ini = document.getElementById("ccIni");
-      const fim = document.getElementById("ccFim");
-      if (ini && fim) { ini.value = proximo + "-01-01"; fim.value = proximo + "-12-31"; }
-    }, 40);
+    try { Custos.abrirNovoCiclo(); } catch(e) { console.warn("[Custos] abrirNovoCiclo:", e); }
   });
   document.getElementById("ccSaveBtn").addEventListener("click", () => Custos.salvarCiclo());
   document.getElementById("ccDeleteBtn").addEventListener("click", () => {
@@ -29901,7 +30401,7 @@ Router.init();
     <p class="hint" id="custosAnoSub" style="margin:4px 0 0;"></p>
   </div>
   <div style="display:flex;align-items:center;gap:8px;flex:none;">
-    <button type="button" class="btn" id="custosAnoAddBtn" style="padding:7px 14px;font-size:12px;background:var(--accent);color:#fff;border:none;white-space:nowrap;">+ Adicionar ano</button>
+    <button type="button" class="btn" id="custosAnoAddBtn" style="padding:7px 14px;font-size:12px;background:var(--accent);color:#fff;border:none;white-space:nowrap;">+ Abrir novo ciclo</button>
     <button type="button" data-action="close-modal" data-modal="custosAnoModal" title="Fechar" style="background:transparent;border:none;color:var(--muted);font-size:22px;cursor:pointer;padding:0 4px;line-height:1;flex:none;">✕</button>
   </div>
 </div>
@@ -29918,6 +30418,8 @@ Router.init();
 <div class="modal" id="custosCicloModal"><div class="dialog dialog--wide">
 <h2 id="custosCicloTitle">Editar custos</h2>
 <p class="hint" id="custosCicloSub" style="margin-top:-14px;margin-bottom:18px"></p>
+
+<div id="ccAvisoCopiados" class="ciclo-aviso-copiados" style="display:none"></div>
 
 <div class="revisao-sec">
   <h4>Período do ciclo</h4>
@@ -30022,7 +30524,7 @@ Router.init();
     <p class="hint" id="custosAnoSub" style="margin:4px 0 0;"></p>
   </div>
   <div style="display:flex;align-items:center;gap:8px;flex:none;">
-    <button type="button" class="btn" id="custosAnoAddBtn" style="padding:7px 14px;font-size:12px;background:var(--accent);color:#fff;border:none;white-space:nowrap;">+ Adicionar ano</button>
+    <button type="button" class="btn" id="custosAnoAddBtn" style="padding:7px 14px;font-size:12px;background:var(--accent);color:#fff;border:none;white-space:nowrap;">+ Abrir novo ciclo</button>
     <button type="button" data-action="close-modal" data-modal="custosAnoModal" title="Fechar" style="background:transparent;border:none;color:var(--muted);font-size:22px;cursor:pointer;padding:0 4px;line-height:1;flex:none;">✕</button>
   </div>
 </div>
@@ -30039,6 +30541,8 @@ Router.init();
 <div class="modal" id="custosCicloModal"><div class="dialog dialog--wide">
 <h2 id="custosCicloTitle">Editar custos</h2>
 <p class="hint" id="custosCicloSub" style="margin-top:-14px;margin-bottom:18px"></p>
+
+<div id="ccAvisoCopiados" class="ciclo-aviso-copiados" style="display:none"></div>
 
 <div class="revisao-sec">
   <h4>Período do ciclo</h4>
@@ -30141,6 +30645,15 @@ Router.init();
 <p class="hint" id="fecharCicloSub" style="margin-top:-14px;margin-bottom:18px"></p>
 
 <div class="revisao-sec">
+  <h4>Fechamento e novo ciclo</h4>
+  <div class="revisao-row">
+    <label class="field"><span>Saída para a manutenção (fim deste ciclo)</span><input id="fcDataManutencao" type="date"></label>
+    <label class="field"><span>Retorno da manutenção (início do próximo ciclo)</span><input id="fcDataRetorno" type="date"></label>
+  </div>
+  <p class="hint">💡 Ao fechar, este ciclo termina na data de saída e o próximo ciclo do mesmo ano já é aberto na data de retorno, com os valores deste ciclo copiados para você conferir.</p>
+</div>
+
+<div class="revisao-sec">
   <h4>Horas reais voadas no período</h4>
   <label class="field"><span>Total de horas voadas (h)</span>
       <div style="display:flex;gap:8px">
@@ -30185,6 +30698,14 @@ Router.init();
 <div class="dialog__actions">
   <button class="btn btn--secondary" data-action="close-modal" data-modal="fecharCicloModal">Cancelar</button>
   <button class="btn" id="fcSaveBtn" style="background:var(--green);color:#0a2a1e">Fechar ciclo</button>
+</div>
+</div></div>
+<div class="modal" id="ciclosAvisoModal"><div class="dialog">
+<h2 id="ciclosAvisoTitle" style="margin:0 0 8px">Ciclos abertos automaticamente</h2>
+<div id="ciclosAvisoBody" style="font-size:13px;line-height:1.5"></div>
+<div class="dialog__actions">
+  <button type="button" class="btn btn--secondary" id="ciclosAvisoOkBtn">OK</button>
+  <button type="button" class="btn" id="ciclosAvisoRevisarBtn">Revisar valores</button>
 </div>
 </div></div>
 <div class="modal" id="manutencaoModal"><div class="dialog">
@@ -31001,9 +31522,7 @@ document.addEventListener('click', function(e) {
         var alertasInfo = "";
         try {
           var _custosDash = a.custos_por_ano || {};
-          var _anosDash = Object.keys(_custosDash).sort().reverse();
-          var _anoAtualDash = String(new Date().getFullYear());
-          var _anoCicDash = _anosDash.includes(_anoAtualDash) ? _anoAtualDash : _anosDash[0];
+          var _anoCicDash = window.cicloVigenteChave(a);
           if (_anoCicDash && _custosDash[_anoCicDash] && _custosDash[_anoCicDash].alertas) {
             var _alDash = _custosDash[_anoCicDash].alertas;
             var _hojeDash = new Date(); _hojeDash.setHours(0,0,0,0);
@@ -32037,11 +32556,15 @@ window.forcarHorasAnoNoCampo = function() {
     };
     const verificar = function() {
         const antes = window.anoCorrente();
-        window.RelogioServidor.sincronizar().then(function(ok) {
-            if (!ok) return;
+        const posSync = function() {
+            /* Virada de ano: se o ano mudou (data do servidor), abre o ciclo do novo ano */
+            try { if (window.ciclosGarantirViradaAno) window.ciclosGarantirViradaAno(); } catch(e) {}
             if (window.anoCorrente() !== antes) redesenhar();
-            console.log("[RelogioServidor] ano de referência:", window.anoCorrente(), "· offset:", Math.round(window.RelogioServidor.offset() / 1000) + "s");
-        }).catch(function(){});
+        };
+        window.RelogioServidor.sincronizar().then(function(ok) {
+            if (ok) console.log("[RelogioServidor] ano de referência:", window.anoCorrente(), "· offset:", Math.round(window.RelogioServidor.offset() / 1000) + "s");
+            posSync();
+        }).catch(function(){ posSync(); });
     };
     verificar();
     /* app aberto de um dia para o outro: revalida ao voltar para a tela (segue 1x/dia) */
@@ -32958,9 +33481,7 @@ document.addEventListener("DOMContentLoaded", function() {
             
             try {
               var _custosDash = a.custos_por_ano || {};
-              var _anosDash = Object.keys(_custosDash).sort().reverse();
-              var _anoAtualDash = String(new Date().getFullYear());
-              var _anoCicDash = _anosDash.includes(_anoAtualDash) ? _anoAtualDash : _anosDash[0];
+              var _anoCicDash = window.cicloVigenteChave(a);
               if (_anoCicDash && _custosDash[_anoCicDash] && _custosDash[_anoCicDash].alertas) {
                 var _alDash = _custosDash[_anoCicDash].alertas;
                 var _hojeDash = new Date(); _hojeDash.setHours(0,0,0,0);

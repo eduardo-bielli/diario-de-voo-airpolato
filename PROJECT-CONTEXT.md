@@ -195,3 +195,16 @@ banner "⚠ Offline — dados podem estar desatualizados", atualização em segu
 e fila offline de Comprovantes (PDF no IndexedDB `dv-offline`/`comprovantes_pdf`,
 `pendente_envio: true`, envio automático via `enviarPendentes()` quando a conexão volta).
 Detalhes completos na seção equivalente do `PROJECT-CONTEXT.md` do Air Locks.
+
+## Ciclo/Ano multi-ciclo e tripulação (Dez/2026)
+
+Mesma implementação do repositório Air Locks (código idêntico, só troca a marca):
+- **Ciclo/Ano**: vários ciclos por ano (chaves `"YYYY-N"`), migração automática do formato antigo
+  `"YYYY"`, fechar ciclo com data de saída para manutenção + retorno (novo ciclo aberto automaticamente
+  com os valores do anterior copiados e destacados até o usuário digitar por cima), virada de ano
+  automática (sem destaque) + botão manual "Abrir ciclo {ano}" se o ciclo for excluído.
+  Lançamentos de manutenção passam a usar `dv.manutencao.v1` com chave `aeroId::YYYY-N`.
+- **Financeiro → Despesas da Tripulação**: dentro de cada mês a despesa mais nova aparece primeiro
+  (`data` DESC, empate por `criado_em` DESC); botão "ocultar baixados (n)" por mês já existente.
+
+Detalhes completos na seção "Ciclo/Ano multi-ciclo (Dez/2026)" do `PROJECT-CONTEXT.md` do Air Locks.
