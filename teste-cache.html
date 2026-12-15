@@ -16778,10 +16778,6 @@ const Manutencao = (() => {
     const m = k.match(/-(\d+)$/);
     return m ? ("Ciclo " + m[1] + " do ano " + ano) : ("Ano " + ano);
   }
-  function rotuloCicloCurto(chave) {
-    const m = String(chave == null ? "" : chave).match(/-(\d+)$/);
-    return m ? ("Ciclo " + m[1]) : "Ciclo 1";
-  }
   function periodoDoCiclo(aero, chave) {
     const p = aero && aero.custos_por_ano && aero.custos_por_ano[chave] && aero.custos_por_ano[chave].periodo;
     return p ? (fmtData(p.ini) + " a " + fmtData(p.fim)) : "";
@@ -17068,7 +17064,6 @@ const Manutencao = (() => {
       return;
     }
     const sorted = items.slice().sort((a,b) => (a.data || "").localeCompare(b.data || ""));
-    const mostrarCicloItem = modoAno && ciclosDoAno.length > 1;
     box.innerHTML = sorted.map(item => {
       const ignorado = item.computar !== true;
       const isAuto = item.auto === true;
@@ -17083,7 +17078,6 @@ const Manutencao = (() => {
         + '<div class="mt-item__data">' + esc(fmtData(item.data)) + '</div>'
         + '<div class="mt-item__desc">' + esc(item.descricao)
         +   (isAuto ? '<span class="mt-item__auto">auto</span>' : '')
-        +   (mostrarCicloItem && item._ciclo ? '<span class="mt-item__auto" style="background:var(--muted)">' + esc(rotuloCicloCurto(item._ciclo)) + '</span>' : '')
         +   (item.obs ? '<small>' + esc(item.obs) + '</small>' : '')
         + '</div>'
         + '<div class="mt-item__valor">' + fmtBR(item.valor) + toggleHtml + '</div>'
