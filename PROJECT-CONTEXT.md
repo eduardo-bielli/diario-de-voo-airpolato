@@ -184,3 +184,14 @@ O credor cria o link e gera o envelope. O devedor recebe e aplica. Nada é apaga
 ### Cleanup (futuro)
 - Dados de teste criados em 06/11/2026 precisarao ser removidos
 - Script: filtrar por criado_em >= data_ancora, backup antes, confirmacao dupla
+
+## App nativo offline-first (somente mobile/Capacitor — a web não muda)
+
+Mesma implementação do repositório Air Locks (código idêntico, só troca a marca):
+`window.DV_NATIVE` + `window.DV_BOOT_LOCAL`, boot instantâneo lendo só o cache local,
+`Auth.hidratarLocal()` (login offline com sessão + perfil em `dv.auth.perfil.v1`),
+banner "⚠ Offline — dados podem estar desatualizados", atualização em segundo plano
+(`DVOffline.atualizarEmSegundoPlano`: Agenda/Início primeiro, depois os demais),
+e fila offline de Comprovantes (PDF no IndexedDB `dv-offline`/`comprovantes_pdf`,
+`pendente_envio: true`, envio automático via `enviarPendentes()` quando a conexão volta).
+Detalhes completos na seção equivalente do `PROJECT-CONTEXT.md` do Air Locks.

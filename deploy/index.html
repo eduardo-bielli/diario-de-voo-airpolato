@@ -5918,6 +5918,12 @@ const Autocomplete = (() => {
 const isFileProtocol = window.location.protocol === "file:";
 const USE_AUTH = isFileProtocol ? false : (localStorage.getItem("dv.use_auth") !== "false");
 window.USE_AUTH = USE_AUTH;
+/* App nativo (Capacitor/iOS). Todo o comportamento offline-first do mobile
+   fica atrás desta flag — o site aberto no navegador não muda. */
+window.DV_NATIVE = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === "function" && window.Capacitor.isNativePlatform());
+/* Quando true, Store/Db leem só o cache local (boot instantâneo do app nativo).
+   A rede é consultada em segundo plano depois que a tela já está visível. */
+window.DV_BOOT_LOCAL = false;
 window.ModoAuth = function(on) {
   localStorage.setItem("dv.use_auth", on ? "true" : "false");
   console.log("[Auth] Modo:", on ? "REAL" : "FAKE", "— recarregando...");
@@ -5980,12 +5986,66 @@ const Auth = (() => {
     return s + "@" + DOMINIO_PADRAO;
   }
 
-  /* Carrega o perfil do banco (tabela public.users) */
+  /* ============ Cache do perfil no aparelho (app nativo) ============
+     Permite abrir o app logado mesmo sem internet: usa a sessão local do
+     Supabase + o último perfil salvo. Na web nada disso é usado. */
+  const PERFIL_CACHE_KEY = "dv.auth.perfil.v1";
+  function _lerCachePerfil() {
+    try {
+      const o = JSON.parse(localStorage.getItem(PERFIL_CACHE_KEY) || "null");
+      return (o && o.id) ? o : null;
+    } catch(e) { return null; }
+  }
+  function _salvarCachePerfil(u) {
+    try { if (u) localStorage.setItem(PERFIL_CACHE_KEY, JSON.stringify(u)); } catch(e) {}
+  }
+  function _limparCachePerfil() {
+    try { localStorage.removeItem(PERFIL_CACHE_KEY); } catch(e) {}
+  }
+  /* Sessão do Supabase gravada no localStorage (sb-<ref>-auth-token).
+     Lida direto, sem o SDK: funciona offline e mesmo com o token expirado. */
+  function _sessionBrutaLocal() {
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k || k.indexOf("sb-") !== 0 || k.indexOf("-auth-token") < 0) continue;
+        if (k.indexOf("-auth-token-") >= 0) continue;   /* chunks: ignora */
+        const v = JSON.parse(localStorage.getItem(k) || "null");
+        if (!v) continue;
+        if (v.user && v.user.id) return v;
+        if (v.currentSession && v.currentSession.user && v.currentSession.user.id) return v.currentSession;
+      }
+    } catch(e) {}
+    return null;
+  }
+
+  /* Monta o objeto de usuário usado por Session.get()/UI */
+  function _montarUser(perfil, sessionEmail) {
+    return {
+      id: perfil.id,
+      email: sessionEmail || perfil.email,
+      nome: perfil.nome,
+      perfil: perfil.perfil,
+      tambem_e_piloto: perfil.tambem_e_piloto === true,
+      ativo: perfil.ativo,
+      extras: perfil.extras || {},
+      exibicaoAeroporto: perfil.exibicaoAeroporto || "icao",
+      must_change_password: perfil.must_change_password
+    };
+  }
+
+  /* Carrega o perfil do banco (tabela public.users).
+     Lança erro quando a rede falha (o chamador decide se usa o cache local). */
   async function carregarPerfil(userId, sessionEmail) {
     const sb = getSupabase();
     if (!sb) return null;
     const { data, error } = await sb.from("users").select("*").eq("id", userId).single();
-    if (error) { console.error("[Auth.perfil]", error.message); return null; }
+    if (error) {
+      console.error("[Auth.perfil]", error.message);
+      const err = new Error(error.message || "Falha ao carregar perfil");
+      err.perfilFalhou = true;
+      throw err;
+    }
     /* Email do auth.users é a fonte da verdade; sobrescreve o public.users */
     if (sessionEmail) data.email = sessionEmail;
     /* Normaliza a flag multi-perfil */
@@ -6021,24 +6081,89 @@ const Auth = (() => {
     if (!session) { _user = null; _session = null; return null; }
 
     _session = session;
-    const perfil = await carregarPerfil(session.user.id, session.user.email);
+    let perfil = null;
+    try {
+      perfil = await carregarPerfil(session.user.id, session.user.email);
+    } catch(e) {
+      /* App nativo sem internet: confia no último perfil salvo no aparelho */
+      if (window.DV_NATIVE) {
+        const cache = _lerCachePerfil();
+        if (cache && String(cache.id) === String(session.user.id)) {
+          console.info("[Auth] sem rede — usando perfil salvo no aparelho:", cache.email);
+          _user = cache;
+          return _user;
+        }
+      }
+      _user = null;
+      return null;
+    }
     if (!perfil || !perfil.ativo) {
       console.warn("[Auth] Perfil inexistente ou inativo — deslogando");
       await sb.auth.signOut();
       _user = null; _session = null;
       return null;
     }
-    _user = {
-      id: perfil.id,
-      email: perfil.email,
-      nome: perfil.nome,
-      perfil: perfil.perfil,
-      tambem_e_piloto: perfil.tambem_e_piloto === true,
-      ativo: perfil.ativo,
-      extras: perfil.extras || {},
-      exibicaoAeroporto: perfil.exibicaoAeroporto || "icao",
-      must_change_password: perfil.must_change_password
-    };
+    _user = _montarUser(perfil, session.user.email);
+    _salvarCachePerfil(_user);
+    return _user;
+  }
+
+  /* App nativo: monta o usuário a partir da sessão local do Supabase + perfil
+     salvo no aparelho, SEM esperar a rede (o app abre na hora, mesmo offline).
+     Retorna null se não houver sessão local ou se ela não bater com o cache. */
+  async function hidratarLocal() {
+    if (!isEnabled()) return null;
+    const sb = getSupabase();
+    if (!sb) return null;
+    const cache = _lerCachePerfil();
+    if (!cache) return null;
+    /* Lê a sessão direto do aparelho — síncrono, sem rede e sem esperar o SDK
+       (o SDK travaria tentando renovar um token expirado estando offline). */
+    let session = _sessionBrutaLocal();
+    if (!session) {
+      try {
+        const r = await Promise.race([
+          sb.auth.getSession(),
+          new Promise(function(res) { setTimeout(function() { res({ data: { session: null } }); }, 800); })
+        ]);
+        session = r && r.data ? r.data.session : null;
+      } catch(e) { console.warn("[Auth.hidratarLocal] getSession:", e); }
+    }
+    if (!session || !session.user || String(session.user.id) !== String(cache.id)) return null;
+    _session = session;
+    _user = cache;
+    console.info("[Auth] sessão hidratada do aparelho:", cache.email);
+    /* Atualiza o perfil em segundo plano; se o usuário foi desativado ou a sessão
+       não vale mais, desloga (só quando há resposta do servidor). */
+    setTimeout(function() {
+      const _deslogar = function(motivo) {
+        console.warn("[Auth] " + motivo + " — deslogando");
+        _limparCachePerfil(); _user = null; _session = null;
+        try { sb.auth.signOut().catch(function(){}); } catch(e) {}
+        setTimeout(function() { try { location.reload(); } catch(e) {} }, 100);
+      };
+      try {
+        sb.from("users").select("*").eq("id", cache.id).single().then(function(res) {
+          if (!res) return;
+          if (res.error) {
+            const ec = String(res.error.code || "");
+            const em = String(res.error.message || "").toLowerCase();
+            const sessaoInvalida = (ec === "PGRST301" || ec === "401" || em.indexOf("jwt") >= 0 || (em.indexOf("token") >= 0 && em.indexOf("invalid") >= 0));
+            if (ec === "PGRST116" || sessaoInvalida) _deslogar(sessaoInvalida ? "sessão inválida no servidor" : "perfil inexistente no servidor");
+            return;   /* rede/cORS: mantém o cache */
+          }
+          if (!res.data) return;
+          const p = res.data;
+          if (p.ativo === false) { _deslogar("usuário desativado no servidor"); return; }
+          p.tambem_e_piloto = (p.tambem_e_piloto === true);
+          const novo = _montarUser(p, session.user.email);
+          const mudouPerfil = (novo.perfil !== cache.perfil) || (novo.tambem_e_piloto !== cache.tambem_e_piloto) || (novo.must_change_password === true && cache.must_change_password !== true);
+          _user = novo;
+          _salvarCachePerfil(novo);
+          if (mudouPerfil) { try { location.reload(); } catch(e) {} }
+        }).catch(function() {});
+      } catch(e) {}
+    }, 1500);
     return _user;
   }
 
@@ -6047,16 +6172,17 @@ const Auth = (() => {
     if (!sb) throw new Error("Supabase indisponível");
     const { data, error } = await sb.auth.signInWithPassword({ email, password: senha });
     if (error) throw error;
-    const perfil = await carregarPerfil(data.user.id, data.user.email);
+    let perfil = null;
+    try {
+      perfil = await carregarPerfil(data.user.id, data.user.email);
+    } catch(e) {
+      throw new Error("Não foi possível carregar seu perfil. Verifique a conexão com a internet.");
+    }
     if (!perfil) throw new Error("Perfil não encontrado. Contate o administrador.");
     if (!perfil.ativo) { await sb.auth.signOut(); throw new Error("Usuário inativo."); }
-    _user = {
-      id: perfil.id, email: perfil.email, nome: perfil.nome,
-      perfil: perfil.perfil, tambem_e_piloto: perfil.tambem_e_piloto === true,
-      ativo: perfil.ativo,
-      extras: perfil.extras || {}, must_change_password: perfil.must_change_password
-    };
+    _user = _montarUser(perfil, data.user.email);
     _session = data.session;
+    _salvarCachePerfil(_user);
     /* Log de login */
     try {
       await Log.gravar({ tipo: "auth", acao: "login", alvo: (perfil.nome || perfil.email || "usuário") });
@@ -6079,6 +6205,7 @@ const Auth = (() => {
       }
     } catch(e) { console.warn("[Auth.logout] signOut falhou (ignorando):", e.message); }
     _user = null; _session = null;
+    _limparCachePerfil();
     try { localStorage.removeItem("dv.session.v1"); } catch(e){}
     try {
       Object.keys(localStorage)
@@ -6334,7 +6461,7 @@ const Auth = (() => {
     }
   }
 
-  return { isEnabled, checkSession, login, logout, trocarSenha, resetarSenha,
+  return { isEnabled, checkSession, hidratarLocal, login, logout, trocarSenha, resetarSenha,
            getUser, getSession, mostrarLogin, esconderLogin, mostrarOverlay,
            mostrarTrocaSenha, setErro, setPwdErro, instalarListeners,
            instalarListenerTrocaSenha, normalizarEmail, DOMINIO_PADRAO,
@@ -6736,11 +6863,22 @@ const Solicitantes = (() => {
   const esc = (v) => String(v??"").replace(/[&<>"']/g, m => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[m]));
 
   async function load() {
+    /* App nativo: durante o boot usa só o cache do aparelho (a rede vem depois) */
+    if (window.DV_BOOT_LOCAL) {
+      try { list = JSON.parse(localStorage.getItem("dv.solicitantes.v1") || "[]"); } catch(e) { list = []; }
+      if (!Array.isArray(list)) list = [];
+      return;
+    }
     const sb = getSupabase();
     if (sb) {
       try {
         const { data, error } = await sb.from("solicitantes").select("*").order("nome");
-        if (!error && data) { list = data; return; }
+        if (!error && data) {
+          list = data;
+          /* Guarda no aparelho para abrir offline (sem disparar sync da nuvem) */
+          try { (window.__setItemOriginal || localStorage.setItem).call(localStorage, "dv.solicitantes.v1", JSON.stringify(data)); } catch(e) {}
+          return;
+        }
         if (error) console.warn("[Solicitantes.load]", error.message);
       } catch(e) { console.warn("[Solicitantes.load]", e.message); }
     }
@@ -8258,6 +8396,10 @@ window.PodeEscrever = (() => {
   function _aplicarUI() {
     try {
       document.body.classList.toggle("is-offline", !_online);
+      const banner = document.getElementById("offlineBanner");
+      if (banner && window.DV_NATIVE) {
+        banner.textContent = "⚠ Offline — dados podem estar desatualizados";
+      }
       const badge = document.getElementById("connBadge");
       if (badge) {
         if (!_online) {
@@ -8313,7 +8455,7 @@ window.PodeEscrever = (() => {
   window.addEventListener("offline", () => _atualizar(false));
 
   /* Ping periódico pra detectar queda real (navigator.onLine pode mentir) */
-  setInterval(async () => {
+  async function _ping() {
     try {
       const sb = getSupabase();
       if (!sb) return;
@@ -8322,7 +8464,10 @@ window.PodeEscrever = (() => {
     } catch(e) {
       _atualizar(false);
     }
-  }, 15000);
+  }
+  setInterval(_ping, 15000);
+  /* App nativo: confere a conexão logo ao abrir (mostra o aviso de offline na hora) */
+  if (window.DV_NATIVE) setTimeout(_ping, 1200);
 
   /* Init */
   if (document.readyState === "loading") {
@@ -8349,6 +8494,17 @@ const Store = (() => {
 
   /* Lê da nuvem se ligado; fallback pro localStorage */
   async function get(k, fallback) {
+    /* App nativo: durante o boot devolve só o cache do aparelho (abertura
+       instantânea, mesmo offline). A nuvem é buscada depois, em segundo plano. */
+    if (window.DV_BOOT_LOCAL) {
+      const localBoot = read(k);
+      return (localBoot === null || localBoot === undefined) ? fallback : localBoot;
+    }
+    /* App nativo já offline: não tenta a nuvem, usa o cache do aparelho direto */
+    if (window.DV_NATIVE && typeof PodeEscrever !== "undefined" && !PodeEscrever.isOnline()) {
+      const localOff = read(k);
+      return (localOff === null || localOff === undefined) ? fallback : localOff;
+    }
     /* TRAVA: se alteramos localmente há < 2s, retorna o valor LOCAL
        (o debounce ainda vai enviar pra nuvem, não sobrescrever) */
     if (window.__ultimaAlteracaoLocal && window.__ultimaAlteracaoLocal[k] && (Date.now() - window.__ultimaAlteracaoLocal[k] < 2000)) {
@@ -8414,6 +8570,12 @@ const Db = (() => {
   const getMode = () => mode;
   async function listEvents() {
     if (mode === "supabase") {
+      /* App nativo: boot instantâneo lê o cache local; a nuvem vem em segundo plano.
+         Se o app já está offline, também não tenta a rede. */
+      if (window.DV_BOOT_LOCAL || (window.DV_NATIVE && typeof PodeEscrever !== "undefined" && !PodeEscrever.isOnline())) {
+        const rawBoot = localStorage.getItem("dv.agenda.v1");
+        try { return rawBoot ? JSON.parse(rawBoot) : []; } catch(e) { return []; }
+      }
       try {
         // OTIMIZAÇÃO DE EGRESS: Limitando aos últimos 2000 voos para não baixar todo o histórico do banco
         const { data, error } = await client.from("agenda").select("*").order("data",{ascending:false}).order("hora",{ascending:false}).limit(2000);
@@ -13393,6 +13555,11 @@ const Users = (() => {
   let list = [], editingId = null;
   const esc = (v) => String(v??"").replace(/[&<>"']/g, m => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#039;"}[m]));
   async function load() {
+    /* App nativo: durante o boot usa só o cache do aparelho (a rede vem depois) */
+    if (window.DV_BOOT_LOCAL) {
+      list = await Store.getUsers();
+      return;
+    }
     /* Modo Auth real: lê direto da tabela public.users (fonte da verdade) */
     if (window.USE_AUTH === true) {
       const sb = getSupabase();
@@ -22353,13 +22520,66 @@ window.ComprovantesPage = (function() {
   var MESES = ["Janeiro","Fevereiro","Março","Abril","Maio","Junho","Julho","Agosto","Setembro","Outubro","Novembro","Dezembro"];
   function _uuid() { return "comp-" + ((typeof crypto !== "undefined" && crypto.randomUUID) ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2,8)); }
   function _uuidDesp() { return "desp-" + ((typeof crypto !== "undefined" && crypto.randomUUID) ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2,8)); }
+  /* ============ Fila offline (app nativo) ============
+     O PDF do comprovante fica guardado no IndexedDB do aparelho e sobe para o
+     Storage automaticamente quando a internet volta. */
+  var _IDB_NOME = "dv-offline", _IDB_STORE = "comprovantes_pdf";
+  function _idbAbrir() {
+    return new Promise(function(resolve, reject) {
+      try {
+        if (!window.indexedDB) { reject(new Error("IndexedDB indisponível")); return; }
+        var req = indexedDB.open(_IDB_NOME, 1);
+        req.onupgradeneeded = function() {
+          var db = req.result;
+          if (!db.objectStoreNames.contains(_IDB_STORE)) db.createObjectStore(_IDB_STORE);
+        };
+        req.onsuccess = function() { resolve(req.result); };
+        req.onerror = function() { reject(req.error || new Error("IndexedDB falhou")); };
+      } catch(e) { reject(e); }
+    });
+  }
+  function _idbGuardar(id, bytes) {
+    return _idbAbrir().then(function(db) {
+      return new Promise(function(resolve, reject) {
+        var tx = db.transaction(_IDB_STORE, "readwrite");
+        tx.objectStore(_IDB_STORE).put(bytes, id);
+        tx.oncomplete = function() { try { db.close(); } catch(e) {} resolve(true); };
+        tx.onerror = function() { try { db.close(); } catch(e) {} reject(tx.error || new Error("Falha ao gravar no aparelho")); };
+      });
+    });
+  }
+  function _idbLer(id) {
+    return _idbAbrir().then(function(db) {
+      return new Promise(function(resolve, reject) {
+        var tx = db.transaction(_IDB_STORE, "readonly");
+        var req = tx.objectStore(_IDB_STORE).get(id);
+        req.onsuccess = function() { try { db.close(); } catch(e) {} resolve(req.result || null); };
+        req.onerror = function() { try { db.close(); } catch(e) {} reject(req.error || new Error("Falha ao ler do aparelho")); };
+      });
+    });
+  }
+  function _idbApagar(id) {
+    return _idbAbrir().then(function(db) {
+      return new Promise(function(resolve) {
+        try {
+          var tx = db.transaction(_IDB_STORE, "readwrite");
+          tx.objectStore(_IDB_STORE).delete(id);
+          tx.oncomplete = function() { try { db.close(); } catch(e) {} resolve(true); };
+          tx.onerror = function() { try { db.close(); } catch(e) {} resolve(false); };
+        } catch(e) { resolve(false); }
+      });
+    }).catch(function() { return false; });
+  }
+  function _pendente(c) { return !!(c && c.pendente_envio === true); }
   function _session() { return (typeof Session !== "undefined" && Session.get) ? Session.get() : {}; }
   function _isAdmin() { return _session().perfil === "admin"; }
   function _ler() { try { return JSON.parse(localStorage.getItem(KEY) || "[]"); } catch(e) { return []; } }
   function _lerDesp() { try { return JSON.parse(localStorage.getItem(DESP_KEY) || "[]"); } catch(e) { return []; } }
-  async function _saveBoth(comps, desps) {
+  async function _saveBoth(comps, desps, opts) {
     localStorage.setItem(KEY, JSON.stringify(comps));
     localStorage.setItem(DESP_KEY, JSON.stringify(desps));
+    /* Offline: fica só no aparelho, a nuvem recebe quando o PDF subir */
+    if (opts && opts.localOnly) return;
     try {
       var sb = (typeof getSupabase === "function") ? getSupabase() : null;
       if (!sb) return;
@@ -22388,7 +22608,11 @@ window.ComprovantesPage = (function() {
       var resultado = [];
       locais.forEach(function(c) {
         if (!c || !c.id) return;
-        if (!map[c.id]) return; // deletado no cloud → descarta
+        if (!map[c.id]) {
+          /* App nativo: comprovante lançado offline ainda não existe na nuvem */
+          if (_pendente(c)) { resultado.push(c); return; }
+          return; // deletado no cloud → descarta
+        }
         var cloudItem = map[c.id];
         var localMaisRecente = (c.atualizado_em || "") > (cloudItem.atualizado_em || "");
         resultado.push(localMaisRecente ? c : cloudItem);
@@ -22583,30 +22807,101 @@ window.ComprovantesPage = (function() {
     if (!_pendingFile) { alert("Anexe o comprovante."); return; }
     btn.disabled = true; btn.textContent = "Salvando...";
     try {
-      st.textContent = "Enviando PDF...";
-      var up = await _uploadPDF(_pendingFile.bytes);
+      var nativo = _isCapacitor();
+      var offlineAgora = (typeof PodeEscrever !== "undefined" && !PodeEscrever.isOnline());
+      var compId = _uuid();
+      var despesaId = document.getElementById("compDespesaId").value || "";
+      var kb = Math.round(_pendingFile.bytes.byteLength / 1024);
+      var up = null;
+      if (!(nativo && offlineAgora)) {
+        try {
+          st.textContent = "Enviando PDF...";
+          up = await _uploadPDF(_pendingFile.bytes);
+        } catch(errUpload) {
+          /* Só no app nativo: sem internet o comprovante é salvo no aparelho */
+          if (!nativo) throw errUpload;
+          console.warn("[comprovantes] sem conexão para enviar o PDF — salvando no aparelho:", errUpload);
+        }
+      }
       var s = _session();
       var agora = new Date().toISOString();
-      var despesaId = document.getElementById("compDespesaId").value || "";
       var desps = _lerDesp();
-      var compId = _uuid();
+      if (up) {
+        if (!despesaId) {
+          despesaId = _uuidDesp();
+          desps.push({ id: despesaId, piloto_id: s.id, piloto_nome: s.nome || "—", data: data, descricao: desc, valor: valor, moeda: moeda, criado_em: agora, atualizado_em: agora, recibo_pdf_url: up.url, recibo_pdf_path: up.path });
+        } else {
+          var d = desps.find(function(x) { return x.id === despesaId; });
+          if (d) { d.recibo_pdf_url = up.url; d.recibo_pdf_path = up.path; d.atualizado_em = agora; }
+        }
+        var comps = _ler();
+        comps.push({ id: compId, piloto_id: s.id, piloto_nome: s.nome || "—", despesa_id: despesaId, data_documento: data, descricao: desc, valor: valor, moeda: moeda, pdf_url: up.url, pdf_path: up.path, tamanho_kb: kb, origem: _pendingFile.origem, criado_em: agora, atualizado_em: agora });
+        await _saveBoth(comps, desps);
+        document.getElementById("compNovoModal").classList.remove("is-open");
+        alert("✅ Salvo\n" + kb + "KB");
+        _renderLista();
+        return;
+      }
+      /* App nativo offline: PDF fica no aparelho e sobe sozinho quando a internet voltar */
       if (!despesaId) {
         despesaId = _uuidDesp();
-        desps.push({ id: despesaId, piloto_id: s.id, piloto_nome: s.nome || "—", data: data, descricao: desc, valor: valor, moeda: moeda, criado_em: agora, atualizado_em: agora, recibo_pdf_url: up.url, recibo_pdf_path: up.path });
+        desps.push({ id: despesaId, piloto_id: s.id, piloto_nome: s.nome || "—", data: data, descricao: desc, valor: valor, moeda: moeda, criado_em: agora, atualizado_em: agora, recibo_pdf_url: null, recibo_pdf_path: null, pendente_envio: true });
       } else {
-        var d = desps.find(function(x) { return x.id === despesaId; });
-        if (d) { d.recibo_pdf_url = up.url; d.recibo_pdf_path = up.path; d.atualizado_em = agora; }
+        var dOff = desps.find(function(x) { return x.id === despesaId; });
+        if (dOff) { dOff.atualizado_em = agora; dOff.pendente_envio = true; }
       }
-      var comps = _ler();
-      comps.push({ id: compId, piloto_id: s.id, piloto_nome: s.nome || "—", despesa_id: despesaId, data_documento: data, descricao: desc, valor: valor, moeda: moeda, pdf_url: up.url, pdf_path: up.path, tamanho_kb: Math.round(_pendingFile.bytes.byteLength / 1024), origem: _pendingFile.origem, criado_em: agora, atualizado_em: agora });
-      await _saveBoth(comps, desps);
+      await _idbGuardar(compId, _pendingFile.bytes);
+      var compsOff = _ler();
+      compsOff.push({ id: compId, piloto_id: s.id, piloto_nome: s.nome || "—", despesa_id: despesaId, data_documento: data, descricao: desc, valor: valor, moeda: moeda, pdf_url: "", pdf_path: "", tamanho_kb: kb, origem: _pendingFile.origem, criado_em: agora, atualizado_em: agora, pendente_envio: true });
+      await _saveBoth(compsOff, desps, { localOnly: true });
       document.getElementById("compNovoModal").classList.remove("is-open");
-      alert("✅ Salvo\n" + Math.round(_pendingFile.bytes.byteLength / 1024) + "KB");
+      alert("✅ Salvo no aparelho\n" + kb + "KB · será enviado automaticamente quando a internet voltar.");
       _renderLista();
+      setTimeout(function() { _enviarPendentes(); }, 400);
     } catch(e) {
       console.error(e); st.textContent = "❌ " + e.message;
       alert("Erro: " + e.message);
     } finally { btn.disabled = false; btn.textContent = "Salvar"; }
+  }
+  /* Envia para o Storage os comprovantes que ficaram guardados no aparelho (offline).
+     Chamado quando a conexão volta, ao abrir a página e periodicamente. */
+  var _enviandoPendentes = false;
+  async function _enviarPendentes() {
+    if (_enviandoPendentes) return { enviados: 0, restantes: _ler().filter(_pendente).length };
+    if (typeof PodeEscrever !== "undefined" && !PodeEscrever.isOnline()) return { enviados: 0, restantes: _ler().filter(_pendente).length };
+    var comps = _ler();
+    var pend = comps.filter(_pendente);
+    if (!pend.length) return { enviados: 0, restantes: 0 };
+    _enviandoPendentes = true;
+    var enviados = 0, desps = _lerDesp(), mudou = false;
+    try {
+      for (var i = 0; i < pend.length; i++) {
+        var c = pend[i];
+        try {
+          var bytes = await _idbLer(c.id);
+          if (!bytes) throw new Error("PDF não encontrado no aparelho");
+          var up = await _uploadPDF(bytes);
+          c.pdf_url = up.url; c.pdf_path = up.path;
+          delete c.pendente_envio;
+          c.atualizado_em = new Date().toISOString();
+          var d = desps.find(function(x) { return x.id === c.despesa_id; });
+          if (d) { d.recibo_pdf_url = up.url; d.recibo_pdf_path = up.path; delete d.pendente_envio; d.atualizado_em = c.atualizado_em; }
+          await _idbApagar(c.id);
+          enviados++; mudou = true;
+          console.info("[comprovantes] comprovante pendente enviado:", c.id);
+        } catch(e) {
+          console.warn("[comprovantes] envio pendente falhou (tenta de novo depois):", c.id, e && e.message ? e.message : e);
+          break;
+        }
+      }
+      if (mudou) {
+        localStorage.setItem(KEY, JSON.stringify(comps));
+        localStorage.setItem(DESP_KEY, JSON.stringify(desps));
+        await _saveBoth(comps, desps);
+        _renderLista();
+      }
+    } finally { _enviandoPendentes = false; }
+    return { enviados: enviados, restantes: _ler().filter(_pendente).length };
   }
   function _atualizarToolbar() {
     var ids = Object.keys(_selecionados);
@@ -22618,6 +22913,11 @@ window.ComprovantesPage = (function() {
     if (todos) todos.checked = _ultimaLista.length > 0 && _ultimaLista.every(function(c) { return _selecionados[c.id]; });
   }
   async function _urlDoComprovante(c) {
+    if (_pendente(c)) {
+      var bytesPend = await _idbLer(c.id);
+      if (!bytesPend) throw new Error("PDF ainda não enviado e não encontrado no aparelho.");
+      return URL.createObjectURL(new Blob([bytesPend], { type: "application/pdf" }));
+    }
     if (c.pdf_url) return c.pdf_url;
     var sb = getSupabase();
     if (!sb) throw new Error("Sem conexão com a nuvem.");
@@ -22761,6 +23061,7 @@ window.ComprovantesPage = (function() {
     return _exportarItens(alvo, document.getElementById("compEmailStatus"), document.getElementById("compEmailBtn"));
   }
   async function _arquivoExiste(c) {
+    if (c && _pendente(c)) return true;   /* PDF está guardado no aparelho */
     var sb = (typeof getSupabase === "function") ? getSupabase() : null;
     if (c && c.pdf_path && sb) {
       try {
@@ -22784,6 +23085,8 @@ window.ComprovantesPage = (function() {
      Aqui o registro é criado (só quando o arquivo realmente existe no Storage). */
   async function _backfillAnexosDasDespesas() {
     if (_backfillFeito) return false;
+    /* Offline não dá pra confirmar se o arquivo existe no Storage */
+    if (typeof PodeEscrever !== "undefined" && !PodeEscrever.isOnline()) return false;
     _backfillFeito = true;
     var sb = (typeof getSupabase === "function") ? getSupabase() : null;
     if (!sb) return false;
@@ -22868,6 +23171,10 @@ window.ComprovantesPage = (function() {
     if (!_isAdmin()) todos = todos.filter(function(c) { return String(c.piloto_id) === String(s.id); });
     todos.sort(function(a, b) { return String(b.data_documento).localeCompare(String(a.data_documento)); });
     _ultimaLista = todos;
+    var pendQtd = todos.filter(_pendente).length;
+    var bannerPend = pendQtd
+      ? '<div class="panel" style="margin-bottom:12px;padding:10px 14px;border:1px solid rgba(242,201,76,.6);background:rgba(242,201,76,.12);border-radius:10px;font-size:12px;color:#8a6d00;font-weight:600">⏳ ' + pendQtd + (pendQtd === 1 ? ' comprovante aguardando envio — será enviado' : ' comprovantes aguardando envio — serão enviados') + ' automaticamente quando a internet voltar.</div>'
+      : '';
     if (!todos.length) {
       var tbVazio = document.getElementById("compToolbar");
       if (tbVazio) tbVazio.style.display = "none";
@@ -22876,7 +23183,7 @@ window.ComprovantesPage = (function() {
     }
     var porMes = {};
     todos.forEach(function(c) { var m = String(c.data_documento || "").slice(0, 7); if (!porMes[m]) porMes[m] = []; porMes[m].push(c); });
-    box.innerHTML = Object.keys(porMes).sort().reverse().map(function(m) {
+    box.innerHTML = bannerPend + Object.keys(porMes).sort().reverse().map(function(m) {
       var nome = m ? (MESES[parseInt(m.split("-")[1], 10) - 1] + " " + m.split("-")[0]) : "Sem data";
       var totaisMes = somarPorMoeda(porMes[m], "valor");
       var rows = porMes[m].map(function(c) {
@@ -22886,7 +23193,7 @@ window.ComprovantesPage = (function() {
         return '<tr style="border-bottom:1px solid var(--line)">'
           + celSel
           + '<td style="padding:6px 8px;white-space:nowrap">' + _fmtData(c.data_documento) + '</td>'
-          + '<td style="padding:6px 8px">' + _esc(c.descricao) + '</td>'
+          + '<td style="padding:6px 8px">' + _esc(c.descricao) + (_pendente(c) ? ' <span style="display:inline-block;margin-left:6px;padding:1px 8px;border-radius:999px;background:rgba(242,201,76,.25);color:#b8860b;font-size:11px;font-weight:700;white-space:nowrap">⏳ Pendente de envio</span>' : '') + '</td>'
           + '<td style="padding:6px 8px;text-align:right;font-weight:700;white-space:nowrap">' + fmtMoeda(c.valor, c.moeda) + '</td>'
           + '<td style="padding:6px 8px;text-align:right;font-size:11px;color:var(--muted)">' + tamanhoArquivo(c.tamanho_kb) + '</td>'
           + '<td style="padding:6px 8px;text-align:right;white-space:nowrap">'
@@ -22900,7 +23207,7 @@ window.ComprovantesPage = (function() {
           +   '<span class="comp-card-mobile__data">📅 ' + _fmtData(c.data_documento) + '</span>'
           +   '<span class="comp-card-mobile__valor">' + fmtMoeda(c.valor, c.moeda) + '</span>'
           + '</div>'
-          + '<div class="comp-card-mobile__desc">' + _esc(c.descricao) + '<span style="font-size:11px;color:var(--muted)"> · ' + tamanhoArquivo(c.tamanho_kb) + '</span></div>'
+          + '<div class="comp-card-mobile__desc">' + _esc(c.descricao) + '<span style="font-size:11px;color:var(--muted)"> · ' + tamanhoArquivo(c.tamanho_kb) + '</span>' + (_pendente(c) ? ' <span style="display:inline-block;margin-left:6px;padding:1px 8px;border-radius:999px;background:rgba(242,201,76,.25);color:#b8860b;font-size:11px;font-weight:700;white-space:nowrap">⏳ Pendente de envio</span>' : '') + '</div>'
           + '<div class="comp-card-mobile__acoes">'
           +   '<button type="button" class="btn btn--secondary" data-comp-open="' + _esc(c.id) + '">🔍 Visualizar</button>'
           +   '<button type="button" class="btn btn--secondary" data-comp-del="' + _esc(c.id) + '">🗑️ Apagar</button>'
@@ -22943,6 +23250,7 @@ window.ComprovantesPage = (function() {
   }
   async function _removerRegistro(c) {
     tombstonesMarcar(TOMB_COMPROVANTES, [c.id]);
+    await _idbApagar(c.id);
     var comps = _ler().filter(function(x) { return x.id !== c.id; });
     var desps = _lerDesp();
     if (c.despesa_id) {
@@ -22955,6 +23263,16 @@ window.ComprovantesPage = (function() {
   async function _abrirPDF(id) {
     var c = _ler().find(function(x) { return x.id === id; });
     if (!c) { alert("Comprovante não encontrado"); return; }
+    if (_pendente(c)) {
+      /* PDF ainda está só no aparelho (lançado offline) */
+      try {
+        var bytesLocal = await _idbLer(c.id);
+        if (!bytesLocal) throw new Error("PDF não encontrado no aparelho");
+        var urlLocal = URL.createObjectURL(new Blob([bytesLocal], { type: "application/pdf" }));
+        abrirPdfPreview(urlLocal, (c.descricao || "Comprovante") + " (pendente de envio)");
+      } catch(e) { alert("Erro ao abrir: " + (e.message || e)); }
+      return;
+    }
     var url = c.pdf_url;
     if (!url && c.pdf_path) {
       try {
@@ -23002,6 +23320,7 @@ window.ComprovantesPage = (function() {
       }
     }
     tombstonesMarcar(TOMB_COMPROVANTES, [id]);
+    await _idbApagar(id);
     comps = comps.filter(function(x) { return x.id !== id; });
     var desps = await _syncDespesas();
     if (c.despesa_id) { var d = desps.find(function(x) { return x.id === c.despesa_id; }); if (d) { d.recibo_pdf_url = null; d.recibo_pdf_path = null; d.recibo_tamanho_kb = null; d.atualizado_em = new Date().toISOString(); } }
@@ -23028,19 +23347,37 @@ window.ComprovantesPage = (function() {
     document.getElementById("compSalvarBtn").addEventListener("click", _salvar);
     // Sync quando o app volta ao foco (resolve exclusão em outro device)
     document.addEventListener("visibilitychange", function() {
-      if (!document.hidden) _syncFromCloud().then(_renderLista).catch(function(e) { console.warn("[comp] sync visibility:", e); });
+      if (document.hidden) return;
+      if (typeof PodeEscrever === "undefined" || PodeEscrever.isOnline()) _syncFromCloud().then(_renderLista).catch(function(e) { console.warn("[comp] sync visibility:", e); });
+      _enviarPendentes();
     });
     window.addEventListener("focus", function() {
-      _syncFromCloud().then(_renderLista).catch(function(e) { console.warn("[comp] sync focus:", e); });
+      if (typeof PodeEscrever === "undefined" || PodeEscrever.isOnline()) _syncFromCloud().then(_renderLista).catch(function(e) { console.warn("[comp] sync focus:", e); });
+      _enviarPendentes();
     });
+    /* App nativo: quando a internet volta, envia os comprovantes que ficaram na fila e re-sincroniza */
+    window.addEventListener("online", function() {
+      setTimeout(function() {
+        _enviarPendentes();
+        if (typeof PodeEscrever === "undefined" || PodeEscrever.isOnline()) _syncFromCloud().then(_renderLista).catch(function() {});
+      }, 400);
+    });
+    if (typeof PodeEscrever !== "undefined" && PodeEscrever.onChange) {
+      PodeEscrever.onChange(function(online) {
+        if (online) setTimeout(function() { _enviarPendentes(); }, 400);
+      });
+    }
   }
   async function render() {
     _bind();
     _renderLista();
-    await _syncFromCloud();
-    var vinculou = await _backfillAnexosDasDespesas();
-    _renderLista();
-    if (vinculou) _renderLista();
+    if (typeof PodeEscrever === "undefined" || PodeEscrever.isOnline()) {
+      await _enviarPendentes();
+      await _syncFromCloud();
+      var vinculou = await _backfillAnexosDasDespesas();
+      _renderLista();
+      if (vinculou) _renderLista();
+    }
   }
   function abrirParaDespesa(d) { _abrirModal(d); }
   /* Prepara (sem enviar) um PDF/imagem escolhido em outro formulário */
@@ -23075,10 +23412,104 @@ window.ComprovantesPage = (function() {
     limparSemArquivo: limparSemArquivo,
     prepararArquivo: prepararArquivo,
     enviarArquivo: enviarArquivo,
-    apagarArquivo: apagarArquivo
+    apagarArquivo: apagarArquivo,
+    enviarPendentes: _enviarPendentes,
+    pendentesCount: function() { return _ler().filter(_pendente).length; }
   };
 })();
 /* ===== FIM COMPROVANTES ===== */
+
+/* ============================================================
+   DVOffline — app nativo (Capacitor/iOS)
+   ------------------------------------------------------------
+   O app abre na hora com os dados salvos no aparelho (cache local).
+   Com a tela já visível, busca o que mudou na nuvem, nesta ordem:
+     1º Agenda/Início  →  2º demais dados  →  re-render da tela aberta
+   Também reenvia os comprovantes que ficaram na fila offline.
+   Na web (navegador) nada disso roda: window.DV_NATIVE é false.
+   ============================================================ */
+window.DVOffline = (function() {
+  "use strict";
+  var _rodando = false;
+
+  async function enviarPendentes() {
+    try {
+      if (typeof ComprovantesPage === "undefined" || !ComprovantesPage.enviarPendentes) return { enviados: 0, restantes: 0 };
+      var r = await ComprovantesPage.enviarPendentes();
+      if (r && r.enviados > 0) console.info("[DVOffline] comprovantes pendentes enviados:", r.enviados, "| restantes:", r.restantes);
+      return r || { enviados: 0, restantes: 0 };
+    } catch(e) {
+      console.warn("[DVOffline] enviarPendentes:", e);
+      return { enviados: 0, restantes: 0 };
+    }
+  }
+
+  /* Atualiza os dados com a tela já aberta (sem barra de carregamento) */
+  async function atualizarEmSegundoPlano() {
+    if (!window.DV_NATIVE || _rodando) return;
+    _rodando = true;
+    window.DV_BOOT_LOCAL = false;
+    try {
+      /* 1) Início/Agenda primeiro — a tela aberta é a que o usuário está vendo */
+      try { await Agenda.load(); } catch(e) { console.warn("[DVOffline] Agenda.load:", e); }
+      try { if (typeof Tripulacao !== "undefined" && Tripulacao.init) await Tripulacao.init(); } catch(e) {}
+      try { if (typeof Alertas !== "undefined" && Alertas.render) Alertas.render(); } catch(e) {}
+
+      /* 2) Demais dados (kv_store) + realtime */
+      if (window.USE_CLOUD) {
+        try { await Cloud.pullIfNewer(); } catch(e) { console.warn("[DVOffline] pullIfNewer:", e); }
+        try { Cloud.iniciarRealtime(); } catch(e) { console.warn("[DVOffline] realtime:", e); }
+      }
+      if (window.USE_AUTH === true) {
+        try {
+          var sb = (typeof getSupabase === "function") ? getSupabase() : null;
+          if (sb) {
+            var res = await sb.from("users").select("*");
+            if (!res.error && res.data) window.__setItemOriginal?.call(localStorage, "dv.users.v1", JSON.stringify(res.data));
+          }
+        } catch(e) { console.warn("[DVOffline] users:", e); }
+      }
+      try { await Theme.load(); } catch(e) {}
+      try { await Users.load(); } catch(e) {}
+      try { await Passengers.load(); } catch(e) {}
+      try { if (typeof Solicitantes !== "undefined" && Solicitantes.load) await Solicitantes.load(); } catch(e) {}
+      try { await Locais.load(); } catch(e) {}
+      try { await Aircraft.load(); } catch(e) {}
+      try { if (typeof Manutencao !== "undefined" && Manutencao.popularSelects) Manutencao.popularSelects(); } catch(e) {}
+      try { if (typeof Disponibilidade !== "undefined" && Disponibilidade.init) await Disponibilidade.init(); } catch(e) {}
+
+      /* 3) Re-renderiza o que está na tela com os dados frescos */
+      try { Session.applyUI(); } catch(e) {}
+      try { if (window.InicioPage && window.InicioPage.render) window.InicioPage.render(); } catch(e) {}
+      try { if (typeof Executados !== "undefined" && Executados.render) Executados.render(); } catch(e) {}
+      try { if (typeof renderCustosPorAeronave === "function") renderCustosPorAeronave(); } catch(e) {}
+      try { if (typeof renderResumoOperacional === "function") renderResumoOperacional(); } catch(e) {}
+      try { if (typeof PodeEscrever !== "undefined") PodeEscrever.aplicarUI(); } catch(e) {}
+
+      /* 4) Comprovantes lançados offline */
+      await enviarPendentes();
+    } finally { _rodando = false; }
+  }
+
+  /* Comportamento só do app nativo */
+  if (window.DV_NATIVE) {
+    window.addEventListener("online", function() { setTimeout(enviarPendentes, 600); });
+    if (typeof PodeEscrever !== "undefined" && PodeEscrever.onChange) {
+      PodeEscrever.onChange(function(online) { if (online) setTimeout(enviarPendentes, 600); });
+    }
+    document.addEventListener("visibilitychange", function() { if (!document.hidden) setTimeout(enviarPendentes, 600); });
+    /* Rede de segurança: se sobrou comprovante na fila e a internet voltou, tenta de novo */
+    setInterval(function() {
+      try {
+        if (typeof PodeEscrever !== "undefined" && PodeEscrever.isOnline()
+            && typeof ComprovantesPage !== "undefined" && ComprovantesPage.pendentesCount
+            && ComprovantesPage.pendentesCount() > 0) enviarPendentes();
+      } catch(e) {}
+    }, 45000);
+  }
+
+  return { atualizarEmSegundoPlano: atualizarEmSegundoPlano, enviarPendentes: enviarPendentes };
+})();
 
 const CiclosPage = (() => {
   const esc = (v) => String(v??"").replace(/[&<>"']/g, m => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#039;"}[m]));
@@ -28246,9 +28677,17 @@ document.addEventListener("DOMContentLoaded", async () => {
      ============================================================ */
   if (window.USE_AUTH === true && typeof Auth !== "undefined") {
     try {
-      Auth.mostrarOverlay();
       Auth.instalarListeners();
-      const u = await Auth.checkSession();
+      let u = null;
+      /* App nativo: abre já logado com a sessão + perfil salvos no aparelho,
+         sem tela "Verificando sessão…" e sem esperar a rede. */
+      if (window.DV_NATIVE && typeof Auth.hidratarLocal === "function") {
+        try { u = await Auth.hidratarLocal(); } catch(e) { console.warn("[boot] hidratarLocal:", e); }
+      }
+      if (!u) {
+        Auth.mostrarOverlay();
+        u = await Auth.checkSession();
+      }
       if (!u) {
         Auth.mostrarLogin();
         return;  /* boot para aqui — o reload após login retoma tudo */
@@ -28263,17 +28702,20 @@ document.addEventListener("DOMContentLoaded", async () => {
       }
 
       /* Popula dv.users.v1 com a lista completa de public.users
-         (o filtro de "ativo" é aplicado nos módulos que precisam) */
-      try {
-        const sb = getSupabase();
-        if (sb) {
-          const { data, error } = await sb.from("users").select("*");
-          if (!error && data) {
-            window.__setItemOriginal?.call(localStorage, "dv.users.v1", JSON.stringify(data));
-            console.info("[boot] users carregados:", data.length);
+         (o filtro de "ativo" é aplicado nos módulos que precisam).
+         No app nativo isso é feito em segundo plano, depois de mostrar a tela. */
+      if (!window.DV_NATIVE) {
+        try {
+          const sb = getSupabase();
+          if (sb) {
+            const { data, error } = await sb.from("users").select("*");
+            if (!error && data) {
+              window.__setItemOriginal?.call(localStorage, "dv.users.v1", JSON.stringify(data));
+              console.info("[boot] users carregados:", data.length);
+            }
           }
-        }
-      } catch(e) { console.error("[boot] fetch users:", e); }
+        } catch(e) { console.error("[boot] fetch users:", e); }
+      }
     } catch(e) {
       console.error("[boot] auth gate falhou:", e);
       Auth.mostrarLogin();
@@ -28343,8 +28785,11 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("todayDate").textContent = now.toLocaleDateString("pt-BR", { weekday:"long", day:"2-digit", month:"long", year:"numeric" });
   Session.load();
   Db.init();
+  /* App nativo: abre com o cache do aparelho (instantâneo, mesmo offline).
+     Pull da nuvem + realtime + re-render ficam para depois da tela visível. */
+  if (window.DV_NATIVE) window.DV_BOOT_LOCAL = true;
   /* Pull da nuvem ANTES de carregar os módulos (offline-first) */
-  if (window.USE_CLOUD) {
+  if (window.USE_CLOUD && !window.DV_NATIVE) {
       try { await Cloud.pullIfNewer(); } catch(e) { console.error("[boot] pullIfNewer falhou", e); }
     /* Assina realtime pra receber mudanças de outros dispositivos */
     try { Cloud.iniciarRealtime(); }
@@ -29131,6 +29576,19 @@ Router.init();
     const el = document.getElementById("profileMenuBtn"); if (!el) return;
     if (typeof force === "boolean") el.classList.toggle("is-open", force);
     else el.classList.toggle("is-open");
+  }
+
+  /* App nativo: a tela já está visível com os dados do aparelho.
+     Agora sim busca o que mudou na nuvem (Início/Agenda primeiro) e re-renderiza
+     com a página aberta, sem barra de carregamento. */
+  if (window.DV_NATIVE) {
+    setTimeout(function() {
+      try {
+        if (window.DVOffline && typeof window.DVOffline.atualizarEmSegundoPlano === "function") {
+          window.DVOffline.atualizarEmSegundoPlano();
+        }
+      } catch(e) { console.warn("[boot] DVOffline:", e); }
+    }, 80);
   }
 });
 </script>
