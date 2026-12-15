@@ -212,3 +212,7 @@ Detalhes completos na seção "Ciclo/Ano multi-ciclo (Dez/2026)" do `PROJECT-CON
   ciclo de cada lançamento preservado na gravação; relatórios PDF/Excel seguem o filtro da tela.
 - **Custos por ano**: aviso ao abrir quando há mais de um ciclo aberto (risco de divergência nos
   valores dos voos).
+
+Publicado no Netlify em 15/12/2026 17:25 (Netlify Drop, pasta `deploy/`): site
+`www.airpolato.com.br` verificado com o mesmo SHA-256 de `deploy/index.html`
+(`0157d784…`). Air Locks: `deploy/` atualizado no repo para envio manual.
