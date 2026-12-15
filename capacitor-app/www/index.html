@@ -4926,10 +4926,16 @@ body.is-booting .app {
               <option value="">— selecionar —</option>
             </select>
           </label>
-          <label class="field" style="margin:0;min-width:180px">
-            <span>Ciclo / Ano</span>
-            <select id="mtCiclo" style="background:var(--bg);border:1px solid var(--line);color:var(--text);padding:8px 12px;border-radius:8px;font-size:13px">
+          <label class="field" style="margin:0;min-width:110px">
+            <span>Ano</span>
+            <select id="mtAno" style="background:var(--bg);border:1px solid var(--line);color:var(--text);padding:8px 12px;border-radius:8px;font-size:13px">
               <option value="">— selecionar —</option>
+            </select>
+          </label>
+          <label class="field" style="margin:0;min-width:260px">
+            <span>Ciclo</span>
+            <select id="mtCiclo" style="background:var(--bg);border:1px solid var(--line);color:var(--text);padding:8px 12px;border-radius:8px;font-size:13px">
+              <option value="">Ano todo (todos os ciclos)</option>
             </select>
           </label>
           <button class="btn btn--secondary" id="mtRelatorioBtn" style="margin-left:auto">📊 Relatório</button>
@@ -4959,7 +4965,7 @@ body.is-booting .app {
             <div>
               <div style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;font-weight:700">Lançamentos</div>
               <div id="mtTotalLanc" style="font-size:22px;font-weight:800;color:var(--text);margin-top:4px">0</div>
-              <div style="font-size:11px;color:var(--muted);margin-top:2px">Neste ciclo</div>
+              <div id="mtTotalLancHint" style="font-size:11px;color:var(--muted);margin-top:2px">Neste ciclo</div>
             </div>
           </div>
         </div>
@@ -4999,7 +5005,7 @@ body.is-booting .app {
       </div>
 
       <div id="mtVazio" class="panel" style="padding:60px 24px;text-align:center">
-        <p style="color:var(--muted);font-size:13px">Selecione uma <b>aeronave</b> e um <b>ciclo</b> para ver os custos de manutenção.</p>
+        <p style="color:var(--muted);font-size:13px">Selecione uma <b>aeronave</b> para ver os custos de manutenção.</p>
       </div>
     </section>
     
@@ -15161,6 +15167,35 @@ const Custos = (() => {
     g("custosAnoSub").textContent = aero.model + " · " + (aero.velocidade_kt || 350) + " kt";
     renderLista();
     g("custosAnoModal").classList.add("is-open");
+    avisarCiclosAbertos(aero);
+  }
+
+  /* Ao abrir: se houver mais de um ciclo aberto, avisa que o ideal é manter só 1 aberto
+     (vários ciclos abertos ao mesmo tempo podem criar divergências nos valores dos voos). */
+  function avisarCiclosAbertos(aero) {
+    try {
+      const custos = getCustos(aero);
+      const abertos = window.ciclosOrdenarChaves(Object.keys(custos))
+        .filter(k => custos[k] && custos[k].status !== "fechado");
+      if (abertos.length <= 1) return;
+      if (!window.CiclosAviso || !window.CiclosAviso.mostrar) return;
+      const rotulo = (chave) => {
+        const k = String(chave || "");
+        const ano = window.ciclosAnoDaChave ? window.ciclosAnoDaChave(k) : k.slice(0, 4);
+        const m = k.match(/-(\d+)$/);
+        return m ? ("Ciclo " + m[1] + " do ano " + ano) : ("Ano " + ano);
+      };
+      window.CiclosAviso.mostrar({
+        titulo: "⚠️ Mais de um ciclo aberto",
+        intro: "Há <b>" + abertos.length + " ciclos abertos</b> para <b>" + esc(aero.tail) + "</b>. É aconselhável manter <b>apenas 1 ciclo aberto</b> por vez, pois vários ciclos abertos ao mesmo tempo podem criar <b>divergências nos valores dos voos</b>.",
+        itens: abertos.map(k => {
+          const c = custos[k];
+          const p = c && c.periodo ? (formatDDMM(c.periodo.ini) + " a " + formatDDMM(c.periodo.fim)) : "sem período";
+          return { html: "<b>" + esc(rotulo(k)) + "</b> — " + p };
+        }),
+        okLabel: "Entendi"
+      });
+    } catch(e) { console.warn("[Custos] aviso de ciclos abertos:", e); }
   }
 
   function renderLista() {
@@ -15170,7 +15205,7 @@ const Custos = (() => {
     const custos = getCustos(aero);
     const anos = Object.keys(custos).sort().reverse();
     if (!anos.length) {
-      box.innerHTML = '<div style="padding:32px 16px;text-align:center;color:var(--muted);font-size:13px;border:1px dashed var(--line);border-radius:10px">Nenhum ciclo de custo cadastrado ainda.<br>Clique em <b>+ Adicionar ano</b> para começar.</div>';
+      box.innerHTML = '<div style="padding:32px 16px;text-align:center;color:var(--muted);font-size:13px;border:1px dashed var(--line);border-radius:10px">Nenhum ciclo de custo cadastrado ainda.<br>Clique em <b>+ Abrir novo ciclo</b> para começar.</div>';
       return;
     }
     box.innerHTML = anos.map(ano => {
@@ -16686,8 +16721,11 @@ const Posicao = (() => {
 
 const Manutencao = (() => {
   let aeronaveId = null;
-  let cicloAno = null;
-  let lista = []; /* lançamentos desta aeronave/ciclo */
+  let anoFiltro = null;     /* ano selecionado (ex.: "2026") */
+  let cicloAno = null;      /* ciclo selecionado ("2026-1"); no modo "Ano todo" guarda o ano */
+  let modoAno = true;       /* true = "Ano todo": todos os ciclos do ano juntos na tela */
+  let ciclosDoAno = [];     /* chaves de ciclo carregadas (ex.: ["2026-1","2026-2"]) */
+  let lista = []; /* lançamentos da tela; cada item traz _ciclo = chave do ciclo de origem */
   let editandoId = null;
 
   const esc = (v) => String(v??"").replace(/[&<>"']/g, m => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#039;"}[m]));
@@ -16733,6 +16771,48 @@ const Manutencao = (() => {
     await saveStorage(data);
   }
 
+  /* Rótulo do ciclo: chave "2026-1" → "Ciclo 1 do ano 2026" */
+  function rotuloCiclo(chave) {
+    const k = String(chave == null ? "" : chave);
+    const ano = (window.ciclosAnoDaChave ? window.ciclosAnoDaChave(k) : k.slice(0, 4));
+    const m = k.match(/-(\d+)$/);
+    return m ? ("Ciclo " + m[1] + " do ano " + ano) : ("Ano " + ano);
+  }
+  function rotuloCicloCurto(chave) {
+    const m = String(chave == null ? "" : chave).match(/-(\d+)$/);
+    return m ? ("Ciclo " + m[1]) : "Ciclo 1";
+  }
+  function periodoDoCiclo(aero, chave) {
+    const p = aero && aero.custos_por_ano && aero.custos_por_ano[chave] && aero.custos_por_ano[chave].periodo;
+    return p ? (fmtData(p.ini) + " a " + fmtData(p.fim)) : "";
+  }
+  function anoDaChave(chave) {
+    return window.ciclosAnoDaChave ? window.ciclosAnoDaChave(chave) : String(chave || "").slice(0, 4);
+  }
+
+  /* Grava cada item no ciclo de origem (no modo "Ano todo" a lista mistura ciclos) */
+  async function persistir() {
+    const chaves = ciclosDoAno.length ? ciclosDoAno : [cicloAno];
+    for (const chave of chaves) {
+      const arr = lista
+        .filter(x => (x._ciclo || cicloAno) === chave)
+        .map(x => { const y = Object.assign({}, x); delete y._ciclo; return y; });
+      await setLancamentos(aeronaveId, chave, arr);
+    }
+  }
+
+  /* No modo "Ano todo": ciclo do ano cujo período contém a data (senão o ciclo mais recente) */
+  function cicloParaData(iso) {
+    const aero = Aircraft.get().find(a => a.id === aeronaveId);
+    const custos = (aero && aero.custos_por_ano) || {};
+    const chaves = ciclosDoAno.filter(k => custos[k]);
+    for (const k of chaves) {
+      const p = custos[k].periodo;
+      if (p && p.ini && p.fim && iso && iso >= p.ini && iso <= p.fim) return k;
+    }
+    return chaves.length ? chaves[chaves.length - 1] : cicloAno;
+  }
+
   /* Popula os selects */
   function popularSelects() {
     const selAero = document.getElementById("mtAeronave");
@@ -16760,24 +16840,59 @@ const Manutencao = (() => {
     /* Ciclo é populado via change do dropdown de aeronave */
   }
 
+  /* Popula o seletor de Ano e, em seguida, o de Ciclo (opções do ano escolhido).
+     Padrão: ano corrente (ou o mais recente) e "Ano todo" no ciclo. */
   function popularCiclos() {
     const selAero = document.getElementById("mtAeronave");
+    const selAno = document.getElementById("mtAno");
     const selCiclo = document.getElementById("mtCiclo");
     if (!selAero || !selCiclo) return;
-    selCiclo.innerHTML = '<option value="">— selecionar —</option>';
     const aeroId = selAero.value;
-    if (!aeroId) return;
-    const aero = Aircraft.get().find(a => a.id === aeroId);
-    if (!aero || !aero.custos_por_ano) return;
-    const anos = Object.keys(aero.custos_por_ano).sort().reverse();
-    anos.forEach(ano => {
-      const c = aero.custos_por_ano[ano];
+    const aero = aeroId ? Aircraft.get().find(a => a.id === aeroId) : null;
+    const custos = (aero && aero.custos_por_ano) || {};
+    const chavesTodas = (window.ciclosOrdenarChaves ? window.ciclosOrdenarChaves(Object.keys(custos)) : Object.keys(custos));
+
+    /* --- Anos disponíveis (um ano pode ter vários ciclos: "2026-1", "2026-2", ...) --- */
+    const anos = [];
+    chavesTodas.forEach(k => {
+      const a = anoDaChave(k);
+      if (a && anos.indexOf(a) < 0) anos.push(a);
+    });
+    anos.sort().reverse();
+
+    if (selAno) {
+      const atualAno = selAno.value;
+      selAno.innerHTML = '<option value="">— selecionar —</option>';
+      anos.forEach(a => {
+        const opt = document.createElement("option");
+        opt.value = a;
+        opt.textContent = a;
+        selAno.appendChild(opt);
+      });
+      if (atualAno && anos.indexOf(atualAno) >= 0) selAno.value = atualAno;
+      else {
+        const anoCorr = (typeof window.anoCorrente === "function") ? String(window.anoCorrente()) : String(new Date().getFullYear());
+        selAno.value = (anos.indexOf(anoCorr) >= 0) ? anoCorr : (anos[0] || "");
+      }
+    }
+
+    /* --- Ciclos do ano selecionado --- */
+    const ano = selAno ? selAno.value : "";
+    const atualCiclo = selCiclo.value;
+    selCiclo.innerHTML = '<option value="">Ano todo (todos os ciclos)</option>';
+    if (!aeroId || !ano) return;
+    const chaves = chavesTodas.filter(k => anoDaChave(k) === ano);
+    chaves.forEach(chave => {
+      const c = custos[chave] || {};
       const periodoTxt = c.periodo ? (fmtData(c.periodo.ini) + " a " + fmtData(c.periodo.fim)) : "";
       const opt = document.createElement("option");
-      opt.value = ano;
-      opt.textContent = "Ciclo " + ano + (periodoTxt ? " · " + periodoTxt : "") + (c.status === "fechado" ? " ✓" : "");
+      opt.value = chave;
+      opt.textContent = rotuloCiclo(chave) + (periodoTxt ? " · " + periodoTxt : "") + (c.status === "fechado" ? " ✓" : "");
       selCiclo.appendChild(opt);
     });
+    /* Mantém o ciclo escolhido antes se ele ainda existir neste ano; senão volta ao "Ano todo" */
+    if (atualCiclo && chaves.indexOf(atualCiclo) >= 0) selCiclo.value = atualCiclo;
+    else selCiclo.value = "";
   }
 
   /* Busca voos de translado na agenda */
@@ -16823,70 +16938,84 @@ const Manutencao = (() => {
     return resultado;
   }
 
+  /* Carrega os lançamentos de um ciclo (manuais + translados automáticos da agenda) e grava de volta */
+  async function carregarCiclo(chave, aero, ciclo) {
+    let arr = await getLancamentos(aeronaveId, chave);
+    if (aero && ciclo) {
+      const modoPorId = {};
+      arr.forEach(x => { if (x.auto && x.custo_modo) modoPorId[x.id] = x.custo_modo; });
+      const manutencoes = buscarTranslados(aero.tail, chave, ciclo, modoPorId);
+      manutencoes.forEach(t => {
+        const jaTem = arr.some(x => x.id === t.id);
+        if (!jaTem) {
+          const ignorado = arr.find(x => x.id === t.id && x.ignorado);
+          if (!ignorado) arr.push(t);
+        }
+      });
+      /* Remove os itens automáticos que não existem mais na agenda (preserva os manuais) */
+      arr = arr.filter(x => !x.auto || manutencoes.some(t => t.id === x.id));
+      /* Atualiza valores e o status do checkbox dos automáticos */
+      arr.forEach(x => {
+        if (x.auto) {
+          const atual = manutencoes.find(t => t.id === x.id);
+          if (atual) {
+            x.valor = atual.valor;
+            x.computar = atual.computar;
+            x.tipo = "translado";
+          }
+        }
+      });
+    }
+    await setLancamentos(aeronaveId, chave, arr);
+    return arr.map(x => { x._ciclo = chave; return x; });
+  }
+
   async function carregar() {
     const selAero = document.getElementById("mtAeronave");
+    const selAno = document.getElementById("mtAno");
     const selCiclo = document.getElementById("mtCiclo");
     const conteudo = document.getElementById("mtConteudo");
     const vazio = document.getElementById("mtVazio");
     if (!selAero || !selCiclo) return;
 
-    /* Sempre repopula o dropdown de aeronaves */
+    /* Sempre repopula os dropdowns (preservando as escolhas atuais) */
     popularSelects();
+    popularCiclos();
 
     aeronaveId = selAero.value;
-    cicloAno = selCiclo.value;
+    anoFiltro = selAno ? selAno.value : "";
+    cicloAno = selCiclo.value;            /* "" = Ano todo */
+    modoAno = !cicloAno;
+    if (modoAno) cicloAno = anoFiltro;
 
-    if (!aeronaveId || !cicloAno) {
+    if (!aeronaveId || !anoFiltro) {
       if (conteudo) conteudo.style.display = "none";
       if (vazio) vazio.style.display = "block";
+      lista = [];
+      ciclosDoAno = [];
       return;
     }
 
     if (conteudo) conteudo.style.display = "block";
     if (vazio) vazio.style.display = "none";
 
-    /* Carrega lançamentos manuais */
-    lista = await getLancamentos(aeronaveId, cicloAno);
-
-    /* Adiciona translados automáticos (se ainda não estiverem na lista) */
     const aero = Aircraft.get().find(a => a.id === aeronaveId);
-    const ciclo = aero?.custos_por_ano?.[cicloAno];
-    if (aero && ciclo) {
-      const modoPorId = {};
-      lista.forEach(x => { if (x.auto && x.custo_modo) modoPorId[x.id] = x.custo_modo; });
-      window.__mtCicloFechado = (ciclo.status === "fechado");
-      
-      const manutencoes = buscarTranslados(aero.tail, cicloAno, ciclo, modoPorId);
-      
-      manutencoes.forEach(t => {
-        const jaTem = lista.some(x => x.id === t.id);
-        if (!jaTem) {
-          const ignorado = lista.find(x => x.id === t.id && x.ignorado);
-          if (!ignorado) lista.push(t);
-        }
-      });
-      
-      /* Remove os itens automáticos que não existem mais na agenda (preserva os manuais) */
-      lista = lista.filter(x => {
-        if (!x.auto) return true; /* Mantém todos os lançamentos manuais */
-        return manutencoes.some(t => t.id === x.id); /* Filtra apenas os automáticos */
-      });
-      
-      /* Atualiza valores e o status do checkbox dos automáticos */
-      lista.forEach(x => {
-        if (x.auto) {
-          const atual = manutencoes.find(t => t.id === x.id);
-          if (atual) {
-            x.valor = atual.valor;
-            x.computar = atual.computar; 
-            /* Força tipo translado pra ficar na seção certa */
-            x.tipo = "translado";
-          }
-        }
-      });
+    const custos = (aero && aero.custos_por_ano) || {};
+
+    /* Ciclos carregados: todos os do ano (padrão) ou somente o ciclo escolhido */
+    const chavesAno = (window.ciclosOrdenarChaves ? window.ciclosOrdenarChaves(Object.keys(custos)) : Object.keys(custos))
+      .filter(k => anoDaChave(k) === anoFiltro);
+    ciclosDoAno = modoAno ? chavesAno.slice() : chavesAno.filter(k => k === cicloAno);
+    if (!ciclosDoAno.length) ciclosDoAno = [modoAno ? anoFiltro : cicloAno];
+
+    window.__mtCicloFechado = (!modoAno && custos[cicloAno] && custos[cicloAno].status === "fechado") === true;
+
+    lista = [];
+    for (const chave of ciclosDoAno) {
+      const itensCiclo = await carregarCiclo(chave, aero, custos[chave]);
+      lista = lista.concat(itensCiclo);
     }
 
-    await setLancamentos(aeronaveId, cicloAno, lista);
     renderizar();
   }
 
@@ -16923,6 +17052,12 @@ const Manutencao = (() => {
     g("mtTotalGeral", fmtBR(totalGeral));
     g("mtTotalIgnorado", fmtBR(totalIgn));
     g("mtTotalLanc", lista.length.toString());
+    const hintLanc = document.getElementById("mtTotalLancHint");
+    if (hintLanc) {
+      hintLanc.textContent = modoAno
+        ? ("Ano " + (anoFiltro || "—") + (ciclosDoAno.length > 1 ? " · " + ciclosDoAno.length + " ciclos" : ""))
+        : rotuloCiclo(cicloAno);
+    }
   }
 
   function renderLista(containerId, items, tipo, cicloFechado) {
@@ -16933,6 +17068,7 @@ const Manutencao = (() => {
       return;
     }
     const sorted = items.slice().sort((a,b) => (a.data || "").localeCompare(b.data || ""));
+    const mostrarCicloItem = modoAno && ciclosDoAno.length > 1;
     box.innerHTML = sorted.map(item => {
       const ignorado = item.computar !== true;
       const isAuto = item.auto === true;
@@ -16947,6 +17083,7 @@ const Manutencao = (() => {
         + '<div class="mt-item__data">' + esc(fmtData(item.data)) + '</div>'
         + '<div class="mt-item__desc">' + esc(item.descricao)
         +   (isAuto ? '<span class="mt-item__auto">auto</span>' : '')
+        +   (mostrarCicloItem && item._ciclo ? '<span class="mt-item__auto" style="background:var(--muted)">' + esc(rotuloCicloCurto(item._ciclo)) + '</span>' : '')
         +   (item.obs ? '<small>' + esc(item.obs) + '</small>' : '')
         + '</div>'
         + '<div class="mt-item__valor">' + fmtBR(item.valor) + toggleHtml + '</div>'
@@ -16967,7 +17104,7 @@ const Manutencao = (() => {
         const item = lista.find(x => x.id === id);
         if (item) {
           item.computar = cb.checked;
-          await setLancamentos(aeronaveId, cicloAno, lista);
+          await persistir();
           renderizar();
         }
       });
@@ -16984,7 +17121,7 @@ const Manutencao = (() => {
         if (!item) return;
         if ((item.custo_modo || "real") === modo) return; /* já ativo */
         item.custo_modo = modo;
-        await setLancamentos(aeronaveId, cicloAno, lista);
+        await persistir();
         await carregar();
       });
     });
@@ -16998,28 +17135,28 @@ const Manutencao = (() => {
           if (!confirm("Excluir este translado automático?\n\nEle não vai voltar ao recarregar.")) return;
           item.ignorado = true;
           item.computar = false;
-          await setLancamentos(aeronaveId, cicloAno, lista);
+          await persistir();
           renderizar();
           try {
             const aero = Aircraft.get().find(a => a.id === aeronaveId);
             await Log.gravar({
               tipo: "manutencao",
               acao: "excluir",
-              alvo: "translado automático " + (item.descricao || id).slice(0, 60) + " (" + (aero?.tail || aeronaveId) + " · " + cicloAno + ")",
+              alvo: "translado automático " + (item.descricao || id).slice(0, 60) + " (" + (aero?.tail || aeronaveId) + " · " + rotuloCiclo(item._ciclo || cicloAno) + ")",
               detalhe: { id, auto: true, valor: item.valor }
             });
           } catch(e){}
         } else {
           if (!confirm("Excluir este lançamento?")) return;
           lista = lista.filter(x => x.id !== id);
-          await setLancamentos(aeronaveId, cicloAno, lista);
+          await persistir();
           renderizar();
           try {
             const aero = Aircraft.get().find(a => a.id === aeronaveId);
             await Log.gravar({
               tipo: "manutencao",
               acao: "excluir",
-              alvo: "manutenção " + (item.descricao || id).slice(0, 60) + " (" + (aero?.tail || aeronaveId) + " · " + cicloAno + ")",
+              alvo: "manutenção " + (item.descricao || id).slice(0, 60) + " (" + (aero?.tail || aeronaveId) + " · " + rotuloCiclo(item._ciclo || cicloAno) + ")",
               detalhe: { id, valor: item.valor }
             });
           } catch(e){}
@@ -17029,16 +17166,19 @@ const Manutencao = (() => {
   }
 
   function abrirNovo() {
-    if (!aeronaveId || !cicloAno) { alert("Selecione uma aeronave e um ciclo primeiro."); return; }
+    if (!aeronaveId || !anoFiltro) { alert("Selecione uma aeronave e um ciclo primeiro."); return; }
     const aero = Aircraft.get().find(a => a.id === aeronaveId);
-    const ciclo = aero?.custos_por_ano?.[cicloAno];
+    const hoje = (window.cicloHojeISO ? window.cicloHojeISO() : new Date().toISOString().slice(0, 10));
+    /* No modo "Ano todo" o ciclo do lançamento é definido pela data (período do ciclo) */
+    const chaveNovo = modoAno ? cicloParaData(hoje) : cicloAno;
+    const ciclo = aero?.custos_por_ano?.[chaveNovo];
     if (ciclo?.status === "fechado") {
-      if (!confirm("⚠ O ciclo " + cicloAno + " está FECHADO.\\n\\nReabra o ciclo antes de lançar novos custos, ou os valores podem não aparecer nos relatórios.\\n\\nContinuar mesmo assim?")) return;
+      if (!confirm("⚠ " + rotuloCiclo(chaveNovo) + " está FECHADO.\n\nReabra o ciclo antes de lançar novos custos, ou os valores podem não aparecer nos relatórios.\n\nContinuar mesmo assim?")) return;
     }
     editandoId = null;
     const g = (id) => document.getElementById(id);
     g("mtModalTitle").textContent = "Lançar custo";
-    g("mtModalSub").textContent = (aero?.tail || "—") + " · Ciclo " + cicloAno;
+    g("mtModalSub").textContent = (aero?.tail || "—") + " · " + (modoAno ? ("Ano " + anoFiltro + " · ciclo definido pela data") : rotuloCiclo(cicloAno));
     g("mtDeleteBtn").hidden = true;
     g("mtData").value = new Date().toISOString().slice(0,10);
     g("mtTipo").value = "corretiva";
@@ -17057,7 +17197,7 @@ const Manutencao = (() => {
     const aero = Aircraft.get().find(a => a.id === aeronaveId);
     const g = (gid) => document.getElementById(gid);
     g("mtModalTitle").textContent = "Editar lançamento";
-    g("mtModalSub").textContent = (aero?.tail || "—") + " · Ciclo " + cicloAno;
+    g("mtModalSub").textContent = (aero?.tail || "—") + " · " + rotuloCiclo(item._ciclo || cicloAno);
     g("mtDeleteBtn").hidden = false;
     g("mtData").value = item.data || "";
     g("mtTipo").value = item.tipo || "corretiva";
@@ -17083,9 +17223,11 @@ const Manutencao = (() => {
 
     const eraEdicaoManut = !!editandoId;
     let idManut = editandoId;
+    let chaveItem = cicloAno;
     if (editandoId) {
       const item = lista.find(x => x.id === editandoId);
       if (item) {
+        chaveItem = item._ciclo || cicloAno;
         item.data = data;
         item.tipo = tipo;
         item.descricao = desc;
@@ -17095,21 +17237,23 @@ const Manutencao = (() => {
       }
     } else {
       idManut = "mt-" + Date.now() + "-" + Math.floor(Math.random()*1000);
+      chaveItem = modoAno ? cicloParaData(data) : cicloAno;
       lista.push({
         id: idManut,
+        _ciclo: chaveItem,
         data, tipo, descricao: desc, valor, computar, obs,
         criado_por: Session.get().id || "local-admin",
         criado_em: new Date().toISOString()
       });
     }
 
-    await setLancamentos(aeronaveId, cicloAno, lista);
+    await persistir();
     try {
       const aero = Aircraft.get().find(a => a.id === aeronaveId);
       await Log.gravar({
         tipo: "manutencao",
         acao: eraEdicaoManut ? "editar" : "lancar",
-        alvo: "manutenção " + desc.slice(0, 60) + " (" + (aero?.tail || aeronaveId) + " · " + cicloAno + ")",
+        alvo: "manutenção " + desc.slice(0, 60) + " (" + (aero?.tail || aeronaveId) + " · " + rotuloCiclo(chaveItem) + ")",
         detalhe: { id: idManut, tipo_manut: tipo, valor, computar }
       });
     } catch(e){}
@@ -17122,13 +17266,13 @@ const Manutencao = (() => {
     if (!confirm("Excluir este lançamento?")) return;
     const item = lista.find(x => String(x.id) === String(editandoId));
     lista = lista.filter(x => x.id !== editandoId);
-    await setLancamentos(aeronaveId, cicloAno, lista);
+    await persistir();
     try {
       const aero = Aircraft.get().find(a => a.id === aeronaveId);
       await Log.gravar({
         tipo: "manutencao",
         acao: "excluir",
-        alvo: "manutenção " + (item?.descricao || editandoId).slice(0, 60) + " (" + (aero?.tail || aeronaveId) + " · " + cicloAno + ")",
+        alvo: "manutenção " + (item?.descricao || editandoId).slice(0, 60) + " (" + (aero?.tail || aeronaveId) + " · " + rotuloCiclo((item && item._ciclo) || cicloAno) + ")",
         detalhe: { id: editandoId, valor: item?.valor }
       });
     } catch(e){}
@@ -17160,11 +17304,13 @@ const Manutencao = (() => {
       return;
     }
 
-    /* 1. Pega aeronave e ciclo já selecionados na página */
+    /* 1. Pega a aeronave e o filtro (Ano / Ciclo) que está na tela */
     const selAero = document.getElementById("mtAeronave");
+    const selAno = document.getElementById("mtAno");
     const selCiclo = document.getElementById("mtCiclo");
     const aeroId = selAero?.value || "";
-    const ano = selCiclo?.value || "";
+    const ano = ((selAno ? selAno.value : "") || anoFiltro || "");
+    const cicloSel = ((selCiclo ? selCiclo.value : "") || ""); /* "" = Ano todo (todos os ciclos do ano) */
 
     if (!aeroId) {
       alert("Selecione uma aeronave antes de gerar o relatório.");
@@ -17181,32 +17327,11 @@ const Manutencao = (() => {
     const tail = aero.tail;
     const modelo = aero.model || "";
 
-    /* 3. Lê as manutenções do storage */
-    let manut = {};
-    try { manut = JSON.parse(localStorage.getItem("dv.manutencao.v1") || "{}"); } catch(e){}
-
-    /* 4. Coleta itens: se ano selecionado, filtra; senão, todos os anos */
-    const chaveFiltro = ano ? (aeroId + "::" + ano) : null;
-    const itens = [];
-
-    if (chaveFiltro && manut[chaveFiltro]) {
-      /* Só o ciclo selecionado — ignora tombstones (ignorado=true) */
-      (manut[chaveFiltro] || []).filter(mt => mt.ignorado !== true).forEach(mt => {
-        itens.push({ ...mt, _ano: ano });
-      });
-    } else {
-      /* Todos os ciclos daquela aeronave — ignora tombstones */
-      Object.keys(manut).forEach(chave => {
-        const [aid, aAno] = chave.split("::");
-        if (aid !== aeroId) return;
-        (manut[chave] || []).filter(mt => mt.ignorado !== true).forEach(mt => {
-          itens.push({ ...mt, _ano: aAno });
-        });
-      });
-    }
+    /* 3/4. Coleta os itens conforme o filtro da tela (ciclo específico ou todos os ciclos do ano) */
+    const itens = coletarItensManut(aeroId, ano, cicloSel);
 
     if (!itens.length) {
-      alert("Nenhuma manutenção cadastrada para " + tail + (ano ? " no ciclo " + ano : "") + ".");
+      alert("Nenhuma manutenção cadastrada para " + tail + (cicloSel ? " no " + rotuloCiclo(cicloSel) : (ano ? " no ano " + ano : "")) + ".");
       return;
     }
 
@@ -17274,7 +17399,10 @@ const Manutencao = (() => {
     rows.push(["", nomeEmpresa, "", "", ""]);
     rows.push(["", "RELATÓRIO DE MANUTENÇÕES", "", "", ""]);
     rows.push(["", "Aeronave: " + tail + (modelo ? " (" + modelo + ")" : ""), "", "", ""]);
-    if (ano) rows.push(["", "Ciclo: " + ano, "", "", ""]);
+    const periodoSel = cicloSel ? periodoDoCiclo(aero, cicloSel) : "";
+    rows.push(["", (cicloSel
+      ? ("Ciclo: " + rotuloCiclo(cicloSel) + (periodoSel ? " (" + periodoSel + ")" : ""))
+      : (ano ? ("Ano: " + ano + " (todos os ciclos)") : "")), "", "", ""]);
     rows.push(["", "Emitido em: " + new Date().toLocaleString("pt-BR"), "", "", ""]);
     rows.push(["", "", "", "", ""]);
     rows.push(["DATA", "CATEGORIA", "TIPO", "ESPECIFICAÇÕES / DESCRIÇÃO", "CUSTO TOTAL (R$)"]);
@@ -17389,7 +17517,8 @@ const Manutencao = (() => {
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "Manutenções");
 
-    const nomeArq = "relatorio-manutencao-" + tail + (ano ? "-" + ano : "") + "-" + new Date().toISOString().slice(0,10) + ".xlsx";
+    const sufixoFiltro = cicloSel ? ("-" + cicloSel) : (ano ? ("-" + ano) : "");
+    const nomeArq = "relatorio-manutencao-" + tail + sufixoFiltro + "-" + new Date().toISOString().slice(0,10) + ".xlsx";
     XLSX.writeFile(wb, nomeArq);
   }
 
@@ -17401,26 +17530,25 @@ const Manutencao = (() => {
 
 
 
-  /* Única fonte de leitura dos itens de manutenção.
-     Filtra tombstones (ignorado=true) e respeita ciclo filtrado.
-     Usado por exportarRelatorio (Excel) e exportarPDFManut (PDF). */
-  function coletarItensManut(aeroId, ano) {
+  /* Única fonte de leitura dos itens de manutenção (Excel e PDF).
+     Segue o filtro da tela: ciclo específico ("cicloSel"), todos os ciclos do ano ("ano")
+     ou, sem filtro, todos os ciclos da aeronave. Ignora tombstones (ignorado=true).
+     _ano é o rótulo do grupo quando o relatório é agrupado por data. */
+  function coletarItensManut(aeroId, ano, cicloSel) {
     let manut = {};
     try { manut = JSON.parse(localStorage.getItem("dv.manutencao.v1") || "{}"); } catch(e){}
     const itens = [];
-    const push = (arr, aAno) => {
-      (arr || [])
+    Object.keys(manut).forEach(chave => {
+      const partes = chave.split("::");
+      const aid = partes[0], aAno = partes[1];
+      if (aid !== aeroId) return;
+      if (cicloSel) { if (aAno !== cicloSel) return; }
+      else if (ano) { if (anoDaChave(aAno) !== String(ano)) return; }
+      const rotulo = cicloSel ? rotuloCiclo(aAno) : (ano ? String(ano) : rotuloCiclo(aAno));
+      (manut[chave] || [])
         .filter(mt => mt.ignorado !== true)
-        .forEach(mt => itens.push({ ...mt, _ano: aAno }));
-    };
-    if (ano && manut[aeroId + "::" + ano]) {
-      push(manut[aeroId + "::" + ano], ano);
-    } else {
-      Object.keys(manut).forEach(chave => {
-        const [aid, aAno] = chave.split("::");
-        if (aid === aeroId) push(manut[chave], aAno);
-      });
-    }
+        .forEach(mt => itens.push({ ...mt, _ano: rotulo, _chave: aAno }));
+    });
     return itens;
   }
 
@@ -17469,9 +17597,11 @@ const Manutencao = (() => {
     const H = (typeof Relatorios !== "undefined" && Relatorios.helpers) ? Relatorios.helpers : null;
     if (!H) { alert("Helpers do relatório não disponíveis."); return; }
 
-    /* --- Coleta (mesma lógica do Excel) --- */
+    /* --- Coleta: mesmo filtro da tela (Ano todo ou um ciclo específico) --- */
     const aeroId = document.getElementById("mtAeronave")?.value || "";
-    const ano = document.getElementById("mtCiclo")?.value || "";
+    const selAno = document.getElementById("mtAno");
+    const ano = ((selAno ? selAno.value : "") || anoFiltro || "");
+    const cicloSel = (document.getElementById("mtCiclo")?.value || ""); /* "" = Ano todo */
     if (!aeroId) { alert("Selecione uma aeronave antes de gerar o relatório."); return; }
     const aeros = (typeof Aircraft !== "undefined" && Aircraft.get) ? Aircraft.get() : [];
     const aero = aeros.find(a => a.id === aeroId);
@@ -17479,9 +17609,9 @@ const Manutencao = (() => {
     const tail = aero.tail;
     const modelo = aero.model || "";
 
-    const itens = coletarItensManut(aeroId, ano);
+    const itens = coletarItensManut(aeroId, ano, cicloSel);
     if (!itens.length) {
-      alert("Nenhuma manutenção cadastrada para " + tail + (ano ? " no ciclo " + ano : "") + ".");
+      alert("Nenhuma manutenção cadastrada para " + tail + (cicloSel ? " no " + rotuloCiclo(cicloSel) : (ano ? " no ano " + ano : "")) + ".");
       return;
     }
     const categoriaDe = (tipo) => {
@@ -17567,7 +17697,11 @@ const Manutencao = (() => {
     doc.text("Relatório de Manutenções", textX, centerY - 8);
     doc.setFontSize(9);
     doc.setTextColor(100);
-    doc.text("Aeronave: " + tail + (modelo ? " (" + modelo + ")" : "") + (ano ? " · Ciclo " + ano : ""), textX, centerY + 1);
+    const periodoSelPdf = cicloSel ? periodoDoCiclo(aero, cicloSel) : "";
+    const filtroTxtPdf = cicloSel
+      ? (" · " + rotuloCiclo(cicloSel) + (periodoSelPdf ? " (" + periodoSelPdf + ")" : ""))
+      : (ano ? (" · Ano " + ano + " (todos os ciclos)") : "");
+    doc.text("Aeronave: " + tail + (modelo ? " (" + modelo + ")" : "") + filtroTxtPdf, textX, centerY + 1);
     doc.text("Emitido em " + new Date().toLocaleString("pt-BR"), textX, centerY + 9);
 
     /* Body com agrupamento por ano */
@@ -17641,10 +17775,23 @@ const Manutencao = (() => {
     });
 
     const dataArq = new Date().toISOString().slice(0,10);
-    doc.save("relatorio-manutencao-" + tail + (ano ? "-" + ano : "") + "-" + dataArq + ".pdf");
+    const sufixoPdf = cicloSel ? ("-" + cicloSel) : (ano ? ("-" + ano) : "");
+    doc.save("relatorio-manutencao-" + tail + sufixoPdf + "-" + dataArq + ".pdf");
   }
 
   function abrirModalRelatorio() {
+    /* Mostra qual filtro da página será usado no relatório */
+    const el = document.getElementById("mtReportFiltro");
+    if (el) {
+      const aeroSel = document.getElementById("mtAeronave");
+      const aero = aeroSel && aeroSel.value ? Aircraft.get().find(a => a.id === aeroSel.value) : null;
+      const ano = (document.getElementById("mtAno")?.value || anoFiltro || "");
+      const cicloSel = (document.getElementById("mtCiclo")?.value || "");
+      if (!aero) el.textContent = "⚠ Selecione uma aeronave na página para gerar o relatório.";
+      else el.textContent = "📋 Filtro da tela: " + (cicloSel
+        ? (rotuloCiclo(cicloSel) + (periodoDoCiclo(aero, cicloSel) ? " (" + periodoDoCiclo(aero, cicloSel) + ")" : ""))
+        : ("Ano " + ano + " — todos os ciclos do ano"));
+    }
     const m = document.getElementById("mtReportModal");
     if (m) m.classList.add("is-open");
   }
@@ -29817,34 +29964,27 @@ Router.init();
   })();
   // ===== FIM GUARD DOUBLE-SUBMIT =====
   document.getElementById("mtDeleteBtn").addEventListener("click", () => Manutencao.excluirDoModal());
-  document.getElementById("mtAeronave").addEventListener("change", () => {
-    Manutencao.popularCiclos();
-    Manutencao.carregar();
-  /* Re-carrega ao voltar o foco na janela (revisão pode ter mudado valores em outra aba) */
-  window.addEventListener("focus", () => {
-    const pag = document.querySelector(".page:not([hidden])")?.id || "";
-    if (pag === "page-maintenance" && typeof Manutencao !== "undefined" && Manutencao.carregar) {
+  /* Manutenção: seletor de Ano + seletor de Ciclo (padrão: ano corrente com todos os ciclos) */
+  {
+    const _mtAero = document.getElementById("mtAeronave");
+    const _mtAno = document.getElementById("mtAno");
+    const _mtCiclo = document.getElementById("mtCiclo");
+    if (_mtAero) _mtAero.addEventListener("change", () => {
+      if (Manutencao.popularCiclos) Manutencao.popularCiclos();
       Manutencao.carregar();
-    }
-  });
-  });
-  document.getElementById("mtCiclo").addEventListener("change", () => Manutencao.carregar());
-  /* Ao mudar a aeronave, repopula o ciclo e carrega */
-  { const _selAero = document.getElementById("mtAeronave");
-    if (_selAero && !_selAero.dataset.boundCiclo) {
-      _selAero.dataset.boundCiclo = "1";
-      _selAero.addEventListener("change", () => {
-        if (Manutencao.popularCiclos) Manutencao.popularCiclos();
-        // Depois de popular, seleciona o primeiro ciclo automaticamente (se houver)
-        setTimeout(() => {
-          const selCiclo = document.getElementById("mtCiclo");
-          if (selCiclo && selCiclo.options.length > 1 && !selCiclo.value) {
-            selCiclo.value = selCiclo.options[1].value;
-            if (Manutencao.carregar) Manutencao.carregar();
-          }
-        }, 50);
-      });
-    }
+    });
+    if (_mtAno) _mtAno.addEventListener("change", () => {
+      if (Manutencao.popularCiclos) Manutencao.popularCiclos();
+      Manutencao.carregar();
+    });
+    if (_mtCiclo) _mtCiclo.addEventListener("change", () => Manutencao.carregar());
+    /* Re-carrega ao voltar o foco na janela (revisão pode ter mudado valores em outra aba) */
+    window.addEventListener("focus", () => {
+      const pag = document.querySelector(".page:not([hidden])")?.id || "";
+      if (pag === "page-maintenance" && typeof Manutencao !== "undefined" && Manutencao.carregar) {
+        Manutencao.carregar();
+      }
+    });
   }
   ["fltCicloAno","fltDataIni","fltDataFim","fltSolicitante"].forEach(id => {
     const el = document.getElementById(id);
@@ -30318,13 +30458,14 @@ Router.init();
 <div class="modal" id="mtReportModal"><div class="dialog dialog--wide">
 <h2>📊 Relatório de manutenções</h2>
 <p class="hint" style="margin-top:-14px;margin-bottom:18px">Escolha o formato. Cores e logo são os mesmos de Empresa/Aparência.</p>
+<p class="hint" id="mtReportFiltro" style="margin-top:-10px;margin-bottom:16px"></p>
 
 <div class="settings-section">
   <h3>Ordenar por</h3>
   <div style="display:flex;gap:16px">
     <label style="display:flex;align-items:center;gap:8px;cursor:pointer;padding:12px 16px;border:1px solid var(--line);border-radius:10px;flex:1">
       <input type="radio" name="mtRepOrdem" value="data">
-      <div><div style="font-weight:800;font-size:14px">📅 Data</div><div style="font-size:11px;color:var(--muted);margin-top:2px">Agrupado por ano</div></div>
+      <div><div style="font-weight:800;font-size:14px">📅 Data</div><div style="font-size:11px;color:var(--muted);margin-top:2px">Agrupado por ano (ou ciclo)</div></div>
     </label>
     <label style="display:flex;align-items:center;gap:8px;cursor:pointer;padding:12px 16px;border:1px solid var(--line);border-radius:10px;flex:1">
       <input type="radio" name="mtRepOrdem" value="categoria" checked>

@@ -208,3 +208,7 @@ Mesma implementação do repositório Air Locks (código idêntico, só troca a 
   (`data` DESC, empate por `criado_em` DESC); botão "ocultar baixados (n)" por mês já existente.
 
 Detalhes completos na seção "Ciclo/Ano multi-ciclo (Dez/2026)" do `PROJECT-CONTEXT.md` do Air Locks.
+- **Manutenção**: seletores **Ano** + **Ciclo** (padrão "Ano todo (todos os ciclos)"), com o
+  ciclo de cada lançamento preservado na gravação; relatórios PDF/Excel seguem o filtro da tela.
+- **Custos por ano**: aviso ao abrir quando há mais de um ciclo aberto (risco de divergência nos
+  valores dos voos).
