@@ -216,3 +216,25 @@ Detalhes completos na seção "Ciclo/Ano multi-ciclo (Dez/2026)" do `PROJECT-CON
 Publicado no Netlify em 15/12/2026 17:25 (Netlify Drop, pasta `deploy/`): site
 `www.airpolato.com.br` verificado com o mesmo SHA-256 de `deploy/index.html`
 (`0157d784…`). Air Locks: `deploy/` atualizado no repo para envio manual.
+
+## Correção da Manutenção (17/12/2026) — sincronizada do Air Locks, SEM o botão de fatura
+
+Aplicado neste fork somente o commit `a5e5dd4` do Air Locks (correção da aba Manutenção + filtro
+de crash falso de extensão). **O protótipo "🧾 Fatura do cartão" (Financeiro → Minhas despesas) NÃO
+foi incluído no Air Polato** — confirmado: 0 ocorrências de `FaturaCartao`/`finTripFaturaBtn`,
+`Air Polato` 11 / `Air Locks` 0.
+
+- `Manutencao.carregarCiclo`: só regrava `dv.manutencao.v1` se o array mudou (abrir/focar/realtime
+  não reenvia mais a cópia local antiga para a nuvem).
+- `Manutencao.persistir`: mescla com `StoreCloud.load("dv.manutencao.v1")` antes de gravar — itens
+  manuais lançados por outro usuário que só existem na nuvem são preservados; locais prevalecem no
+  mesmo id; `removidosManuais` impede que exclusão manual da sessão volte pela mescla.
+  (No Air Locks o problema apagou 2 lançamentos do Julio + 1 teste em 17/12; mesmo código existia aqui.)
+- Monitor global: `ehErroDeExtensao()` ignora `window.onerror` com `chrome-extension://` (etc.) em
+  url/mensagem/stack — era o "crash #/maintenance" falso causado por extensão do Chrome.
+- Validado neste fork com `/tmp/dvtest/test_mt_merge_ap.py` (14/14: não regrava sem mudança; mescla
+  preserva item da nuvem e mostra na tela; exclusão não ressuscita; filtro de extensão) e
+  `/tmp/dvtest/test_mt_anociclo_ap.py` (44 PASS, 0 FAIL). `node --check` 28/28 blocos.
+- Arquivos: `teste-cache.html`, `deploy/index.html`, `capacitor-app/www/index.html` e
+  `capacitor-app/ios/App/App/public/index.html` (via `npx cap copy ios`) com SHA-256 `2b179753…`.
+- **Não publicado** — aguardando envio do `deploy/` para o Netlify do Air Polato.
