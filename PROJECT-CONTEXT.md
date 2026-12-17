@@ -237,4 +237,6 @@ foi incluído no Air Polato** — confirmado: 0 ocorrências de `FaturaCartao`/`
   `/tmp/dvtest/test_mt_anociclo_ap.py` (44 PASS, 0 FAIL). `node --check` 28/28 blocos.
 - Arquivos: `teste-cache.html`, `deploy/index.html`, `capacitor-app/www/index.html` e
   `capacitor-app/ios/App/App/public/index.html` (via `npx cap copy ios`) com SHA-256 `2b179753…`.
-- **Não publicado** — aguardando envio do `deploy/` para o Netlify do Air Polato.
+- **Publicado em 17/12/2026 ~12:36** — usuário enviou a pasta `deploy/` no Netlify; verificado em
+  `https://www.airpolato.com.br`: arquivo idêntico ao `deploy/index.html` (1.803.281 bytes), com
+  `removidosManuais`, sem `FaturaCartao`, 11× "Air Polato" / 0× "Air Locks".
