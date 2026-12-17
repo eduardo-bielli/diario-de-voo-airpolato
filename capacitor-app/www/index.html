@@ -16786,15 +16786,61 @@ const Manutencao = (() => {
     return window.ciclosAnoDaChave ? window.ciclosAnoDaChave(chave) : String(chave || "").slice(0, 4);
   }
 
-  /* Grava cada item no ciclo de origem (no modo "Ano todo" a lista mistura ciclos) */
+  /* Exclusões manuais desta sessão (chave do ciclo → { id: true }): na hora de gravar,
+     impede que um lançamento recém-excluído "volte" da nuvem pela mescla abaixo. */
+  const removidosManuais = {};
+  function marcarRemovido(chave, id) {
+    if (!chave || id == null) return;
+    if (!removidosManuais[chave]) removidosManuais[chave] = {};
+    removidosManuais[chave][String(id)] = true;
+  }
+
+  /* Grava cada item no ciclo de origem (no modo "Ano todo" a lista mistura ciclos).
+     Antes de gravar, mescla com o que está na nuvem: se outro usuário lançou manutenção
+     e este navegador ainda não tinha recebido (realtime atrasado, aba dormindo), o
+     lançamento dele é mantido em vez de ser sobrescrito pela cópia local antiga.
+     Itens automáticos (translados da agenda) são sempre recalculados localmente. */
   async function persistir() {
     const chaves = ciclosDoAno.length ? ciclosDoAno : [cicloAno];
-    for (const chave of chaves) {
-      const arr = lista
+    const locais = {};
+    chaves.forEach(chave => {
+      locais[chave] = lista
         .filter(x => (x._ciclo || cicloAno) === chave)
         .map(x => { const y = Object.assign({}, x); delete y._ciclo; return y; });
-      await setLancamentos(aeronaveId, chave, arr);
+    });
+
+    let nuvemObj = null;
+    if (window.USE_CLOUD && typeof StoreCloud !== "undefined" && StoreCloud.load) {
+      try {
+        const nuvem = await StoreCloud.load(STORAGE_KEY);
+        if (nuvem && typeof nuvem === "object" && !Array.isArray(nuvem)) nuvemObj = nuvem;
+      } catch(e) { nuvemObj = null; }
     }
+
+    const finais = {};
+    for (const chave of chaves) {
+      let merged = locais[chave];
+      if (nuvemObj) {
+        const chaveStorage = aeronaveId + "::" + chave;
+        const arrNuvem = Array.isArray(nuvemObj[chaveStorage]) ? nuvemObj[chaveStorage] : [];
+        const ids = {};
+        const remov = removidosManuais[chave] || {};
+        merged.forEach(x => { if (x && x.id != null) ids[String(x.id)] = true; });
+        arrNuvem.forEach(x => {
+          if (!x || x.id == null || x.auto === true) return;      /* automáticos: recalcula da agenda */
+          const id = String(x.id);
+          if (ids[id] || remov[id]) return;                        /* já tenho / excluí agora */
+          ids[id] = true;
+          merged.push(x);
+        });
+      }
+      finais[chave] = merged;
+      await setLancamentos(aeronaveId, chave, merged);
+    }
+    /* reflete na tela o que veio da mescla (itens lançados por outros usuários) */
+    const novaLista = [];
+    chaves.forEach(chave => { finais[chave].forEach(x => novaLista.push(Object.assign({}, x, { _ciclo: chave }))); });
+    lista = novaLista;
   }
 
   /* No modo "Ano todo": ciclo do ano cujo período contém a data (senão o ciclo mais recente) */
@@ -16937,6 +16983,7 @@ const Manutencao = (() => {
   /* Carrega os lançamentos de um ciclo (manuais + translados automáticos da agenda) e grava de volta */
   async function carregarCiclo(chave, aero, ciclo) {
     let arr = await getLancamentos(aeronaveId, chave);
+    const antes = JSON.stringify(arr);
     if (aero && ciclo) {
       const modoPorId = {};
       arr.forEach(x => { if (x.auto && x.custo_modo) modoPorId[x.id] = x.custo_modo; });
@@ -16962,7 +17009,10 @@ const Manutencao = (() => {
         }
       });
     }
-    await setLancamentos(aeronaveId, chave, arr);
+    /* Só grava de volta se mudou algo (ex.: translado novo/valor atualizado). Gravar sempre
+       aqui disparava um save na nuvem a cada abertura/foco/real-time e uma cópia local
+       desatualizada podia sobrescrever lançamentos feitos por outro usuário. */
+    if (JSON.stringify(arr) !== antes) await setLancamentos(aeronaveId, chave, arr);
     return arr.map(x => { x._ciclo = chave; return x; });
   }
 
@@ -17142,6 +17192,7 @@ const Manutencao = (() => {
           } catch(e){}
         } else {
           if (!confirm("Excluir este lançamento?")) return;
+          marcarRemovido(item._ciclo || cicloAno, id);
           lista = lista.filter(x => x.id !== id);
           await persistir();
           renderizar();
@@ -17259,6 +17310,7 @@ const Manutencao = (() => {
     if (!editandoId) return;
     if (!confirm("Excluir este lançamento?")) return;
     const item = lista.find(x => String(x.id) === String(editandoId));
+    marcarRemovido((item && item._ciclo) || cicloAno, editandoId);
     lista = lista.filter(x => x.id !== editandoId);
     await persistir();
     try {
@@ -36975,7 +37027,19 @@ body #revisaoModal .mobile-revisao-body {
     var errosEnviados = 0;
     var MAX_ERROS = 5; // Proteção contra loop infinito / Egress no Supabase
 
+    /* Erros de extensões do navegador (ex.: chrome-extension://…/executors/…) caem no
+       window.onerror da página, mas não são do app. Ignora para não virar "crash" falso. */
+    var RE_EXTENSAO = /(?:chrome|moz|safari|safari-web|ms-browser|edge)-extension:\/\//i;
+    function ehErroDeExtensao(mensagem, url, erroObj) {
+        if (url && RE_EXTENSAO.test(String(url))) return true;
+        var stack = (erroObj && erroObj.stack) ? String(erroObj.stack) : "";
+        if (RE_EXTENSAO.test(stack)) return true;
+        if (mensagem && RE_EXTENSAO.test(String(mensagem))) return true;
+        return false;
+    }
+
     function reportarErro(mensagem, url, linha, coluna, erroObj) {
+        if (ehErroDeExtensao(mensagem, url, erroObj)) return;
         if (errosEnviados >= MAX_ERROS) return;
         errosEnviados++;
 
