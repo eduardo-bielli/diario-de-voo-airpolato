@@ -601,6 +601,10 @@ body.is-offline [data-escrita]::after{content:attr(title);position:absolute}
 .trecho__num{font-size:11px;text-transform:uppercase;letter-spacing:.1em;color:var(--nav-title-color);font-weight:800}
 .trecho__remove{width:26px;height:26px;border-radius:6px;border:1px solid var(--line);background:transparent;color:var(--muted);display:grid;place-items:center;cursor:pointer;transition:all .15s}
 .trecho__remove:hover{background:rgba(255,90,95,.15);color:#ff8b8e;border-color:var(--red)}
+.trecho__tools{display:flex;align-items:center;gap:6px}
+.trecho__tool{width:26px;height:26px;border-radius:6px;border:1px solid var(--line);background:transparent;color:var(--muted);display:grid;place-items:center;cursor:pointer;transition:all .15s;font-size:14px;font-weight:800;line-height:1;font-family:inherit;padding:0}
+.trecho__tool:hover:not(:disabled){background:var(--nav-active-bg);color:var(--text);border-color:var(--accent)}
+.trecho__tool:disabled{opacity:.35;cursor:not-allowed}
 .trecho__grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:10px}
 .trecho__grid--3{grid-template-columns:1fr 1fr 1fr}
 .trecho__grid--2{grid-template-columns:1fr 1fr}
@@ -5242,6 +5246,7 @@ body.is-booting .app {
     <label class="field"><span>Overhead solo+subida+descida (min)</span><input id="acOverhead" type="number" min="0" step="1" placeholder="30"></label>
 <label class="field" title="Horas lançadas no sistema — soma dos voos revisados no ano atual"><span>Horas no ano <span style="font-weight:400;opacity:.6;cursor:help">ⓘ</span></span><input id="acHours" type="text" placeholder="0" readonly></label>
 <label class="field" title="Horas que NÃO foram lançadas no sistema (ex.: voos antes de começar a usar o app). Entram somadas às horas lançadas nos painéis."><span>Ajuste Manual <span style="font-weight:400;opacity:.6;cursor:help">ⓘ</span></span><input id="acHorasAjuste" type="text" inputmode="decimal" placeholder="0"></label>
+<label class="field" title="Voos executados que NÃO foram lançados no sistema (ex.: trechos antes de começar a usar o app). Somam ao contador 'Voos executados' do ano atual; na virada do ano ficam zerados."><span>Ajuste Manual (voos executados) <span style="font-weight:400;opacity:.6;cursor:help">ⓘ</span></span><input id="acVoosAjuste" type="text" inputmode="numeric" placeholder="0"></label>
     <label class="field"><span>Horas de voo (histórico da aeronave)</span><input id="acTotalHours" type="number" step="0.1" placeholder="Ex: 2500"></label>
       </div>
 </div>
@@ -5315,6 +5320,7 @@ body.is-booting .app {
 <div class="settings-section" style="margin-top:18px" id="evTrechosSection">
   <h3>Trechos</h3>
   <div id="evTrechos"></div>
+  <div id="evTrechosAvisoRota" style="display:none;margin-top:10px;padding:8px 12px;border-radius:8px;background:rgba(245,158,11,.14);color:#b45309;font-size:12px;font-weight:700"></div>
   <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
     <button type="button" class="btn btn--secondary" id="evAddTrecho">+ Adicionar trecho</button>
     <button type="button" class="btn btn--secondary" id="evAddRetorno">↩ Adicionar retorno</button>
@@ -8915,6 +8921,20 @@ function aeronaveBloqueadaAgora(t){try{var now=new Date();var evs=(typeof Agenda
 function statusEfetivoAeronave(t,sm){sm=String(sm||"").trim();if(sm==="Em manuten\u00e7\u00e3o")return "Em manuten\u00e7\u00e3o";if(sm==="Indispon\u00edvel")return "Indispon\u00edvel";if(!t)return "Em opera\u00e7\u00e3o";if(aeronaveEmManutencaoAgora(t))return "Em manuten\u00e7\u00e3o";if(aeronaveBloqueadaAgora(t))return "Indispon\u00edvel";return "Em opera\u00e7\u00e3o";}
 function statusClassEfetivo(st){if(st==="Em manuten\u00e7\u00e3o")return "status-pill status-pill--off";if(st==="Indispon\u00edvel")return "status-pill status-pill--warn";return "status-pill";}
 
+/* Converte quantidade/preço digitados em pt-BR ("1.500", "6,1254") ou simples ("1500", "6.1254") → número.
+   tipo "qtd" (combustível): ponto seguido de exatamente 3 dígitos é milhar ("1.500" = 1500).
+   tipo "preco": com vírgula, ponto é milhar e vírgula é decimal; sem vírgula, ponto é decimal. */
+function parseNumeroBR(valor, tipo) {
+  var s = String(valor == null ? "" : valor).trim().replace(/[^0-9,.\-]/g, "");
+  if (!s) return 0;
+  if (s.indexOf(",") !== -1) return parseFloat(s.replace(/\./g, "").replace(",", ".")) || 0;
+  if (tipo === "qtd" && s.indexOf(".") !== -1) {
+    var partes = s.split(".");
+    if (partes.length > 1 && partes[partes.length - 1].length === 3) return parseFloat(s.replace(/\./g, "")) || 0;
+  }
+  return parseFloat(s) || 0;
+}
+
 const Aircraft = (() => {
   const PALETA = ["#3b82f6","#10b981","#f59e0b","#8b5cf6","#ec4899","#06b6d4","#ef4444","#84cc16","#14b8a6","#a855f7"];
   function proximaCor() {
@@ -9046,7 +9066,7 @@ const Aircraft = (() => {
           var _anoCic = window.cicloVigenteChave(a);
           var _al = _anoCic && _custos[_anoCic] ? _custos[_anoCic].alertas : null;
           
-          var _cvaTxt = "—", _cvaCls = "color:var(--muted)";
+          var _cvaTxt = "—", _cvaCls = "color:var(--muted)", _cvaTitulo = "";
           var _horasTxt = "—", _horasCls = "color:var(--muted)";
           
           if (_al) {
@@ -9054,9 +9074,12 @@ const Aircraft = (() => {
               var _hoje = new Date(); _hoje.setHours(0,0,0,0);
               var _dcva = new Date(_al.cva.data + "T00:00:00");
               var _dias = Math.floor((_dcva - _hoje) / 86400000);
-              if (_dias < 0) { _cvaTxt = "Vencido há " + Math.abs(_dias) + "d"; _cvaCls = "color:var(--red);font-weight:800"; }
-              else if (_dias <= (_al.cva.aviso_dias || 30)) { _cvaTxt = _dias + " dias"; _cvaCls = "color:var(--yellow);font-weight:800"; }
-              else { _cvaTxt = _dias + " dias"; _cvaCls = "color:var(--text)"; }
+              /* Air Polato: mostra a data do vencimento (dd/mm/aaaa); a cor indica o status e o tooltip os dias */
+              _cvaTxt = String(_al.cva.data).split("-").reverse().join("/");
+              _cvaTitulo = _dias < 0 ? ("Vencido há " + Math.abs(_dias) + "d") : (_dias === 0 ? "Vence hoje" : "Vence em " + _dias + (_dias === 1 ? " dia" : " dias"));
+              if (_dias < 0) { _cvaCls = "color:var(--red);font-weight:800"; }
+              else if (_dias <= (_al.cva.aviso_dias || 30)) { _cvaCls = "color:var(--yellow);font-weight:800"; }
+              else { _cvaCls = "color:var(--text)"; }
             }
             if (_al.horas && _al.horas.limite && _al.horas.marco_zero) {
               var _hv = 0;
@@ -9073,16 +9096,18 @@ const Aircraft = (() => {
                 });
               });
               var _rest = _al.horas.limite - _hv;
-              if (_rest <= 0) { _horasTxt = Math.round(_rest) + "h"; _horasCls = "color:var(--red);font-weight:800"; }
-              else if (_rest <= (_al.horas.aviso_horas || 20)) { _horasTxt = Math.round(_rest) + "h"; _horasCls = "color:var(--yellow);font-weight:800"; }
-              else { _horasTxt = Math.round(_rest) + "h / " + _al.horas.limite + "h"; _horasCls = "color:var(--text)"; }
+              /* Air Polato: mostra apenas as horas disponíveis (sem "/ limite"); a cor indica o status */
+              _horasTxt = Math.round(_rest) + "h";
+              if (_rest <= 0) { _horasCls = "color:var(--red);font-weight:800"; }
+              else if (_rest <= (_al.horas.aviso_horas || 20)) { _horasCls = "color:var(--yellow);font-weight:800"; }
+              else { _horasCls = "color:var(--text)"; }
             }
           }
           
           return '<dl class="aircraft-card__costs" style="grid-template-columns:1fr 1fr;margin-top:8px">'
             + '<div><dt>Manutenção do ciclo</dt><dd id="'+manutId+'">Carregando...</dd></div>'
             + '<div><dt>Preço médio comb.</dt><dd>'+esc(precoCombTxt)+'</dd></div>'
-            + '<div style="margin-top:10px"><dt>Vencimento CVA</dt><dd style="'+_cvaCls+'">'+esc(_cvaTxt)+'</dd></div>'
+            + '<div style="margin-top:10px"><dt>Vencimento CVA</dt><dd style="'+_cvaCls+'" title="'+esc(_cvaTitulo)+'">'+esc(_cvaTxt)+'</dd></div>'
             + '<div style="margin-top:10px"><dt>Horas disponíveis</dt><dd style="'+_horasCls+'">'+esc(_horasTxt)+'</dd></div>'
             + '</dl>';
         })()
@@ -9182,6 +9207,15 @@ const Aircraft = (() => {
         elAjuste.value = vAj > 0 ? String(vAj).replace(".", ",") : "";
         elAjuste.title = "Horas que NÃO foram lançadas no sistema (ano " + anoAj + ")";
     }
+
+    /* Ajuste manual: voos executados que não foram lançados no sistema, por ano */
+    const elVoosAjuste = g("acVoosAjuste");
+    if (elVoosAjuste) {
+        const anoVA = String(window.anoCorrente());
+        const vVA = Number((ac?.voos_ajuste_manual || {})[anoVA]) || 0;
+        elVoosAjuste.value = vVA > 0 ? String(vVA) : "";
+        elVoosAjuste.title = "Voos executados que NÃO foram lançados no sistema (ano " + anoVA + "). Somam ao contador Voos executados.";
+    }
     
     // Calcula as horas no ano atual baseado nos voos revisados
     
@@ -9203,6 +9237,7 @@ const Aircraft = (() => {
       if (frac.length < 2) frac = n.toFixed(2).split(".")[1];
       return partes[0].replace(/\B(?=(\d{3})+(?!\d))/g, ".") + "," + frac;
     };
+    g("acTanqueQtd").value = ac ? fmtQtd(ac.tanque_qtd) : "";
     g("acTanquePreco").value = ac ? fmtPreco(ac.tanque_preco) : "";
     window.__tanquePrecoOriginal = ac ? ac.tanque_preco : null;
     window.__tanquePrecoFormatado = g("acTanquePreco").value;
@@ -9264,6 +9299,14 @@ const Aircraft = (() => {
             base[ano] = isNaN(v) || v < 0 ? 0 : +v.toFixed(2);
             return base;
         })(),
+        voos_ajuste_manual: (function() {
+            const base = Object.assign({}, list[i].voos_ajuste_manual || {});
+            const ano = String(window.anoCorrente());
+            const s = String((g("acVoosAjuste")?.value) || "").replace(/\D/g, "");
+            const v = parseInt(s, 10);
+            base[ano] = (isNaN(v) || v < 0) ? 0 : v;
+            return base;
+        })(),
 
         status: g("acStatus").value,
         color: g("acColor").value || list[i].color || "#3b82f6",
@@ -9271,19 +9314,14 @@ const Aircraft = (() => {
         overhead_min: Number(g("acOverhead").value) || list[i].overhead_min || 30,
         consumo_lh: Number(g("acConsumo").value) || list[i].consumo_lh || 0,
         unidade_combustivel: g("acUnidadeComb").value || list[i].unidade_combustivel || "L",
-        tanque_qtd: (() => {
-            let s = String(g("acTanqueQtd").value || "").trim();
-            if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
-            return parseFloat(s) || 0;
-        })(),
+        tanque_qtd: parseNumeroBR(g("acTanqueQtd").value, "qtd"),
         tanque_preco: (() => {
             let s = String(g("acTanquePreco").value || "").trim();
             /* Se o campo não foi alterado, preserva a precisão original do banco (ex: 4 casas) */
             if (s === window.__tanquePrecoFormatado && window.__tanquePrecoOriginal !== null) {
                 return window.__tanquePrecoOriginal;
             }
-            if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
-            return parseFloat(s) || 0;
+            return parseNumeroBR(s, "preco");
         })(),
         tanque_unidade: g("acTanqueUnidade").value || "L",
         image: img||list[i].image };
@@ -9312,14 +9350,20 @@ const Aircraft = (() => {
             const ano = String(window.anoCorrente());
             return { [ano]: (isNaN(v) || v < 0 ? 0 : +v.toFixed(2)) };
         })(),
+        voos_ajuste_manual: (function() {
+            const s = String((g("acVoosAjuste")?.value) || "").replace(/\D/g, "");
+            const v = parseInt(s, 10);
+            const ano = String(window.anoCorrente());
+            return { [ano]: (isNaN(v) || v < 0 ? 0 : v) };
+        })(),
 
         status: g("acStatus").value, image: img||"", color: g("acColor").value || proximaCor(),
         velocidade_kt: Number(g("acVelocidade").value) || 350,
         overhead_min: Number(g("acOverhead").value) || 30,
         consumo_lh: Number(g("acConsumo").value) || 0,
         unidade_combustivel: g("acUnidadeComb").value || "L",
-        tanque_qtd: Number(g("acTanqueQtd").value) || 0,
-        tanque_preco: Number(g("acTanquePreco").value) || 0,
+        tanque_qtd: parseNumeroBR(g("acTanqueQtd").value, "qtd"),
+        tanque_preco: parseNumeroBR(g("acTanquePreco").value, "preco"),
         tanque_unidade: g("acTanqueUnidade").value || "L",
         costs: { maintenance:"R$ 0", fuel:"R$ 0", transfer:"R$ 0" } });
     }
@@ -9563,6 +9607,7 @@ const Agenda = (() => {
   let expandedId = null;
   let formTrechos = [];
   let formPassageiros = [];
+  let avisoRotaAtivo = false;   /* mostra o aviso "rota não emenda" só depois de reordenar trechos */
 
   const esc = (v) => String(v??"").replace(/[&<>"']/g, m => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#039;"}[m]));
   const ymd = (d) => d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
@@ -11200,6 +11245,11 @@ const Agenda = (() => {
     }, 80);
   }
 
+  /* Trecho que não pode ser movido/reordenado: já revisado (voado) ou continuação automática criada pela revisão */
+  function trechoTravado(t) {
+    return !!(t && ((t.revisao && t.revisao.status === "concluido") || t._auto_continuacao === true));
+  }
+
   function trechoHtml(t, i) {
     const paxIds = Array.isArray(t.passageiros_ids) ? t.passageiros_ids : [];
     const paxChips = paxIds.length
@@ -11212,9 +11262,23 @@ const Agenda = (() => {
         }).join("")
       : '<span style="color:var(--muted);font-size:11px;font-style:italic">Nenhum passageiro</span>';
 
+    /* Reordenar: ↑/↓ trocam origem, destino, passageiros, duração e status com o trecho vizinho
+       (data e hora ficam na posição). Trechos revisados (ou continuação da revisão) não se movem. */
+    const podeSubir = i > 0 && !trechoTravado(t) && !trechoTravado(formTrechos[i - 1]);
+    const podeDescer = i < formTrechos.length - 1 && !trechoTravado(t) && !trechoTravado(formTrechos[i + 1]);
+    const podeInserir = formTrechos.slice(i + 1).filter(trechoTravado).length === 0;
+    const titleSubir = i === 0 ? "Já é o primeiro trecho" : (podeSubir ? "Mover para cima — troca de lugar com o Trecho " + i : "Não pode mover: trecho revisado");
+    const titleDescer = i === formTrechos.length - 1 ? "Já é o último trecho" : (podeDescer ? "Mover para baixo — troca de lugar com o Trecho " + (i + 2) : "Não pode mover: trecho revisado");
+    const titleInserir = podeInserir ? "Inserir um novo trecho logo abaixo deste" : "Não é possível inserir aqui: há trecho revisado depois";
+
     return '<div class="trecho" data-idx="'+i+'">'
       + '<div class="trecho__head"><span class="trecho__num">Trecho '+(i+1)+'</span>'
-      + (formTrechos.length > 1 ? '<button type="button" class="trecho__remove" data-trecho-remove="'+i+'">✕</button>' : '')
+      + '<div class="trecho__tools">'
+      +   '<button type="button" class="trecho__tool" data-trecho-mover="up" data-idx="'+i+'" title="'+titleSubir+'" aria-label="'+titleSubir+'"'+(podeSubir ? '' : ' disabled')+'>↑</button>'
+      +   '<button type="button" class="trecho__tool" data-trecho-mover="down" data-idx="'+i+'" title="'+titleDescer+'" aria-label="'+titleDescer+'"'+(podeDescer ? '' : ' disabled')+'>↓</button>'
+      +   '<button type="button" class="trecho__tool" data-trecho-inserir="'+i+'" title="'+titleInserir+'" aria-label="'+titleInserir+'"'+(podeInserir ? '' : ' disabled')+'>+</button>'
+      +   (formTrechos.length > 1 ? '<button type="button" class="trecho__remove" data-trecho-remove="'+i+'">✕</button>' : '')
+      + '</div>'
       + '</div>'
       + '<div class="trecho__grid trecho__grid--3">'
       +   '<label class="field"><span>Data</span><input type="date" data-trecho-field="data" data-idx="'+i+'" value="'+esc(t.data||"")+'"></label>'
@@ -11287,6 +11351,19 @@ const Agenda = (() => {
        Trechos com revisão concluída ficam somente-leitura.
        ============================================================ */
     const estaRevisado = (t) => !!(t && t.revisao && t.revisao.status === "concluido");
+    /* Reordenar (↑/↓ trocam o conteúdo com o vizinho) e inserir trecho abaixo */
+    box.querySelectorAll("[data-trecho-mover]").forEach(btn => {
+      btn.addEventListener("click", (e) => {
+        e.preventDefault();
+        moverTrecho(+btn.dataset.idx, btn.dataset.trechoMover);
+      });
+    });
+    box.querySelectorAll("[data-trecho-inserir]").forEach(btn => {
+      btn.addEventListener("click", (e) => {
+        e.preventDefault();
+        inserirTrechoAbaixo(+btn.dataset.trechoInserir);
+      });
+    });
 
     box.querySelectorAll(".trecho").forEach(trechoEl => {
       const i = +trechoEl.dataset.idx;
@@ -11359,12 +11436,14 @@ const Agenda = (() => {
         inp.addEventListener("input", (e) => {
           formTrechos[i][campo] = (e.target.value || "").toUpperCase().trim();
           setTimeout(injetarBadgeFuso, 30);
+          atualizarAvisoRotaTrechos();
         });
 
         const ac = Autocomplete.attach(inp, drop, sec, (aero) => {
           formTrechos[i][campo] = aero.icao;
           setTimeout(recalcularDuracoes, 60);
           setTimeout(injetarBadgeFuso, 50);
+          atualizarAvisoRotaTrechos();
         });
         if (ac && t[campo]) ac.setValue(t[campo]);
       });
@@ -11440,6 +11519,7 @@ const Agenda = (() => {
 
     setTimeout(injetarBadgeFuso, 120);
     setTimeout(() => { try { if (typeof atualizarAvisoConflito === "function") atualizarAvisoConflito(); } catch(e){} }, 50);
+    atualizarAvisoRotaTrechos();
   }
 
   function renderPaxChips(qualIdx) {
@@ -11511,6 +11591,7 @@ const Agenda = (() => {
 
   function openForm(ev = null) {
     editingId = ev?.id ?? null;
+    avisoRotaAtivo = false;
     const g = (id) => document.getElementById(id);
     if (ev && Array.isArray(ev.trechos) && ev.trechos.length) {
       formTrechos = JSON.parse(JSON.stringify(ev.trechos));
@@ -11810,8 +11891,11 @@ const Agenda = (() => {
     try { if (typeof atualizarAvisoConflito === "function") atualizarAvisoConflito(); } catch(e){}
   }
 
-  function addTrecho() {
-    const lastIdx = formTrechos.length - 1;
+  /* Novo trecho sugerido a partir do trecho de índice `idx`: data/hora vazias com sugestão
+     (data do anterior; hora = hora + duração do anterior), origem = destino do anterior,
+     passageiros copiados do anterior. */
+  function trechoNovoSugeridoApos(idx) {
+    const lastIdx = idx;
     const last = formTrechos[lastIdx];
     /* Pega a data do trecho anterior (formTrechos ou input) */
     let lastData = last?.data || "";
@@ -11840,7 +11924,7 @@ const Agenda = (() => {
       horaSug = String(hh).padStart(2, "0") + ":" + String(mm).padStart(2, "0");
     }
     /* Cria trecho com data E hora VAZIAS + sugestões internas */
-    formTrechos.push({
+    return {
       data: "",
       _dataSugerida: lastData || "",
       hora: "",
@@ -11849,8 +11933,71 @@ const Agenda = (() => {
       origem: last?.destino || "",
       destino: "",
       passageiros_ids: last?.passageiros_ids ? [...last.passageiros_ids] : []
-    });
+    };
+  }
+
+  function addTrecho() {
+    formTrechos.push(trechoNovoSugeridoApos(formTrechos.length - 1));
     renderTrechosForm();
+  }
+
+  /* Troca o CONTEÚDO (rota, duração, passageiros e status deles) entre duas posições.
+     Data e hora ficam na posição — o horário é da sequência, não da rota. */
+  function trocarConteudoTrecho(a, b) {
+    const A = formTrechos[a], B = formTrechos[b];
+    if (!A || !B) return;
+    const DO_SLOT = ["data", "hora", "_dataSugerida", "_horaSugerida"];
+    const slotDe = (t) => { const o = {}; DO_SLOT.forEach(k => { if (k in t) o[k] = t[k]; }); return o; };
+    const conteudoDe = (t, slot) => { const o = Object.assign({}, t); Object.keys(slot).forEach(k => delete o[k]); return o; };
+    const slotA = slotDe(A), slotB = slotDe(B);
+    const conteudoA = conteudoDe(A, slotA), conteudoB = conteudoDe(B, slotB);
+    formTrechos[a] = Object.assign({}, slotA, conteudoB);
+    formTrechos[b] = Object.assign({}, slotB, conteudoA);
+  }
+
+  /* Move o trecho `idx` uma posição para cima ("up") ou para baixo ("down") — troca com o vizinho.
+     Trechos revisados (voados) e continuações da revisão não se movem. */
+  function moverTrecho(idx, dir) {
+    const j = dir === "up" ? idx - 1 : idx + 1;
+    if (j < 0 || j >= formTrechos.length) return;
+    if (trechoTravado(formTrechos[idx]) || trechoTravado(formTrechos[j])) return;
+    trocarConteudoTrecho(idx, j);
+    avisoRotaAtivo = true;
+    renderTrechosForm();
+  }
+
+  /* Insere um trecho novo logo abaixo do trecho `idx` (para incluir trecho no meio do voo) */
+  function inserirTrechoAbaixo(idx) {
+    if (!formTrechos[idx]) return;
+    if (formTrechos.slice(idx + 1).some(trechoTravado)) {
+      alert("\u26D4 N\u00e3o \u00e9 poss\u00edvel inserir um trecho aqui: h\u00e1 trechos revisados depois deste.\n\nA inser\u00e7\u00e3o deslocaria os \u00edndices e perderia as revis\u00f5es.");
+      return;
+    }
+    formTrechos.splice(idx + 1, 0, trechoNovoSugeridoApos(idx));
+    renderTrechosForm();
+    const novoEl = document.querySelector('#evTrechos .trecho[data-idx="' + (idx + 1) + '"]');
+    if (novoEl && novoEl.scrollIntoView) { try { novoEl.scrollIntoView({ block: "nearest" }); } catch(e) {} }
+  }
+
+  /* Depois de reordenar, avisa se a rota não emenda (origem do trecho seguinte ≠ destino do anterior) */
+  function atualizarAvisoRotaTrechos() {
+    const box = document.getElementById("evTrechosAvisoRota");
+    if (!box) return;
+    let msg = "";
+    if (avisoRotaAtivo) {
+      const quebras = [];
+      for (let k = 1; k < formTrechos.length; k++) {
+        const ant = formTrechos[k - 1], at = formTrechos[k];
+        const dest = String((ant && ant.destino) || "").toUpperCase();
+        const orig = String((at && at.origem) || "").toUpperCase();
+        if (dest && orig && dest !== orig) {
+          quebras.push("a origem do Trecho " + (k + 1) + " (" + orig + ") é diferente do destino do Trecho " + k + " (" + dest + ")");
+        }
+      }
+      if (quebras.length) msg = "\u26A0 Rota reordenada n\u00e3o emenda: " + quebras.join("; ") + ".";
+    }
+    box.textContent = msg;
+    box.style.display = msg ? "" : "none";
   }
 
   function addRetorno() {
@@ -11998,7 +12145,9 @@ const Agenda = (() => {
       const paxDoTrecho = Array.isArray(t.passageiros_ids) ? t.passageiros_ids : [];
       const status = {};
       paxDoTrecho.forEach(pid => {
-        status[pid] = (oldTrecho.status && oldTrecho.status[pid]) || ST_PEND;
+        /* t.status é o status que veio junto com o trecho (importante após reordenar: os passageiros
+           e seus status trocam de posição). Fallback: status antigo da mesma posição. */
+        status[pid] = (t.status && t.status[pid]) || (oldTrecho.status && oldTrecho.status[pid]) || ST_PEND;
       });
       /* Lê o valor do autocomplete (data-selected) se existir */
       const inpOrigem = document.querySelector('input[data-trecho-field="origem"][data-idx="'+i+'"]');
@@ -19671,6 +19820,46 @@ window.FinanceiroAeronavePage = (function() {
     var p = String(dataISO).split("-");
     return (Number(p[0]) + (Number(anos) || 1)) + "-" + p[1] + "-" + p[2];
   }
+  /* Mesma data no ano anterior (29/02 vira 28/02) */
+  function _menosUmAno(dataISO) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dataISO || ""))) return "";
+    var p = String(dataISO).split("-");
+    var ano = Number(p[0]) - 1, mes = Number(p[1]), dia = Number(p[2]);
+    var ultimo = new Date(ano, mes, 0).getDate();
+    return ano + "-" + p[1] + "-" + ("0" + Math.min(dia, ultimo)).slice(-2);
+  }
+  /* Data de início padrão do item anual: um ano antes da validade; sem validade, 01/01 do ano de competência */
+  function _inicioPadrao(ano, validade) {
+    return _menosUmAno(validade) || (String(ano || _anoAtual()) + "-01-01");
+  }
+  /* Valor em pt-BR para exibir no campo de valor (ex.: 1.234,56) */
+  function _numBR(v) { return (Number(v) || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  /* Aceita valor digitado em pt-BR ("1.234,56", "1234,56") ou en-US ("1,234.56", "1234.56"), com ou sem R$/US$ */
+  function _parseValor(txt) {
+    var s = String(txt == null ? "" : txt).trim().replace(/\s/g, "").replace(/^(R\$|US\$|U\$|USD|BRL)/i, "").replace(/[^0-9,.\-]/g, "");
+    if (!s) return 0;
+    var neg = s.charAt(0) === "-";
+    s = s.replace(/-/g, "");
+    var temVirg = s.indexOf(",") !== -1, temPonto = s.indexOf(".") !== -1;
+    if (temVirg && temPonto) {
+      /* o separador que aparece por último é o decimal */
+      if (s.lastIndexOf(",") > s.lastIndexOf(".")) s = s.replace(/\./g, "").replace(/,/g, ".");
+      else s = s.replace(/,/g, "");
+    } else if (temVirg) {
+      var vc = s.split(",");
+      /* vírgula com 3 dígitos depois = milhar ("1,234" = 1234); caso contrário é decimal ("1234,56") */
+      if (vc.length > 2 || (vc[1].length === 3 && vc[0] !== "" && vc[0] !== "0")) s = s.replace(/,/g, "");
+      else s = s.replace(",", ".");
+    } else if (temPonto) {
+      var vp = s.split(".");
+      /* ponto com 3 dígitos depois = milhar ("1.234" = 1234, padrão pt-BR); caso contrário é decimal ("1234.56") */
+      if (vp.length > 2 || (vp[1].length === 3 && vp[0] !== "" && vp[0] !== "0")) s = s.replace(/\./g, "");
+    }
+    var n = parseFloat(s);
+    if (isNaN(n)) return 0;
+    n = Math.round(n * 100) / 100;
+    return neg ? -n : n;
+  }
 
   function _migrar(reg) {
     if (!reg || !Array.isArray(reg.itens)) return false;
@@ -19681,12 +19870,21 @@ window.FinanceiroAeronavePage = (function() {
       if (!it.moeda) { it.moeda = "BRL"; mudou = true; }
       if (it.tipo === "mensal") {
         if (!it.mes) { it.mes = _mesAtual(); mudou = true; }
+        /* Data exata do lançamento: padrão dia 01 do mês de competência (ajustável pelo usuário) */
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(String(it.data_lancamento || ""))) { it.data_lancamento = _dataNoMes(it.mes, 1) || (it.mes + "-01"); mudou = true; }
         if (!it.recorrencia_id) { it.recorrencia_id = "rec-" + it.id; mudou = true; }
         if (typeof it.automatico !== "boolean") { it.automatico = false; mudou = true; }
         if (!it.origem) { it.origem = "manual"; mudou = true; }
       } else {
         if (it.alerta_dias == null) { it.alerta_dias = 60; mudou = true; }
         if (!it.ano) { it.ano = _anoAtual(); mudou = true; }
+        /* Data de início: se não foi lançada, usa um ano antes da validade (ex.: vence 10/10/2027 → inicia 10/10/2026);
+           sem validade, 01/01 do ano de competência. O 01/01/ano gravado como padrão pela versão anterior também é recalculado. */
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(String(it.data_inicio || ""))) {
+          it.data_inicio = _inicioPadrao(it.ano, it.data_validade); mudou = true;
+        } else if (_menosUmAno(it.data_validade) && it.data_inicio === (String(it.ano) + "-01-01") && it.data_inicio !== _menosUmAno(it.data_validade)) {
+          it.data_inicio = _menosUmAno(it.data_validade); mudou = true;
+        }
         if (!it.recorrencia_id) { it.recorrencia_id = "rec-" + it.id; mudou = true; }
         if (typeof it.automatico !== "boolean") { it.automatico = false; mudou = true; }
         if (!it.origem) { it.origem = "manual"; mudou = true; }
@@ -19701,6 +19899,18 @@ window.FinanceiroAeronavePage = (function() {
     var p = String(mes).split("-");
     var d = new Date(Number(p[0]), Number(p[1]) - 1 + (Number(n) || 0), 1);
     return d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2);
+  }
+  /* Data com o dia pedido dentro do mês (YYYY-MM-DD); se o mês não tiver o dia, usa o último dia */
+  function _dataNoMes(mes, dia) {
+    if (!/^\d{4}-\d{2}$/.test(String(mes || ""))) return "";
+    var p = String(mes).split("-");
+    var ultimo = new Date(Number(p[0]), Number(p[1]), 0).getDate();
+    var d = Math.max(1, Math.min(Number(dia) || 1, ultimo));
+    return p[0] + "-" + p[1] + "-" + ("0" + d).slice(-2);
+  }
+  function _diaDoISO(iso) {
+    var m = String(iso || "").match(/^\d{4}-\d{2}-(\d{2})$/);
+    return m ? Number(m[1]) : 1;
   }
 
   /* Lançamento automático: completa do mês seguinte ao último lançamento até o mês vigente */
@@ -19720,12 +19930,16 @@ window.FinanceiroAeronavePage = (function() {
       var proximo = _mesSomar(ultimo.mes, 1);
       if (!proximo || proximo > mesAtual) return;
       var agora = new Date().toISOString();
+      /* Dia base da série: o dia do último lançamento (ex.: dia 5) — repetido em cada mês novo;
+         se o mês não tiver esse dia (31 em fevereiro), usa o último dia do mês */
+      var diaBase = _diaDoISO(ultimo.data_lancamento);
       /* Recupera todos os meses em atraso (ex.: lançou em janeiro, hoje é dezembro) */
       for (var guard = 0; guard < 60 && proximo && proximo <= mesAtual; guard++) {
         if (lista.some(function(x) { return String(x.mes) === proximo; })) { proximo = _mesSomar(proximo, 1); continue; }
         var novo = {
           id: _uuid(), tipo: "mensal", nome: ultimo.nome, valor: Number(ultimo.valor) || 0, moeda: _moeda(ultimo.moeda),
-          mes: proximo, recorrencia_id: rid, automatico: true, origem: "auto", criado_em: agora, atualizado_em: agora
+          mes: proximo, data_lancamento: _dataNoMes(proximo, diaBase),
+          recorrencia_id: rid, automatico: true, origem: "auto", criado_em: agora, atualizado_em: agora
         };
         reg.itens.push(novo);
         lista.push(novo);
@@ -19769,6 +19983,7 @@ window.FinanceiroAeronavePage = (function() {
       var salto = anoCorrente - anoUlt;
       out.push({
         previsto: true, nome: u.nome, valor: Number(u.valor) || 0, moeda: _moeda(u.moeda),
+        data_inicio: _somarAno(u.data_inicio, salto),
         data_validade: _somarAno(u.data_validade, salto), validade_real: u.data_validade || "",
         alerta_dias: Number(u.alerta_dias) || 60, ano: String(anoCorrente),
         /* A ação de renovar abre na janela do vencimento atual (não da validade futura) */
@@ -19808,7 +20023,7 @@ window.FinanceiroAeronavePage = (function() {
         reg = {
           aeronave_id: aero.id, aeronave_tail: aero.tail,
           itens: ITENS_PADRAO.map(function(n) {
-            return { id: _uuid(), tipo: "anual", nome: n, valor: 0, moeda: "BRL", data_validade: "", alerta_dias: 60,
+            return { id: _uuid(), tipo: "anual", nome: n, valor: 0, moeda: "BRL", data_validade: "", data_inicio: _anoAtual() + "-01-01", alerta_dias: 60,
                      ano: _anoAtual(), recorrencia_id: "", automatico: false, origem: "manual", valor_confirmado: true,
                      criado_em: agora, atualizado_em: agora };
           }),
@@ -19859,6 +20074,7 @@ window.FinanceiroAeronavePage = (function() {
       return '<tr style="border-bottom:1px solid ' + LINEC + '">'
         + '<td data-l="Item" style="padding:8px;font-weight:600">' + _esc(it.nome) + badges + '</td>'
         + '<td data-l="Valor" style="padding:8px;text-align:right;white-space:nowrap;font-weight:700">' + _fmtM(it.valor, it.moeda) + '</td>'
+        + '<td data-l="Início" style="padding:8px;white-space:nowrap">' + _fmtData(it.data_inicio) + '</td>'
         + '<td data-l="Validade" style="padding:8px">' + _fmtData(it.data_validade) + '</td>'
         + '<td data-l="Alerta" style="padding:8px">' + (it.alerta_dias || 60) + 'd'
         +   (function() {
@@ -19883,6 +20099,7 @@ window.FinanceiroAeronavePage = (function() {
         + '<td data-l="Item" style="padding:8px;font-weight:600;color:#92400e">' + _esc(it.nome)
         +   ' <span style="font-size:10px;font-weight:800;color:#a16207;background:rgba(234,179,8,.18);padding:2px 6px;border-radius:6px;vertical-align:middle">previsto ' + _esc(it.ano) + '</span></td>'
         + '<td data-l="Valor" style="padding:8px;text-align:right;white-space:nowrap;font-weight:700;color:#92400e">' + _fmtM(it.valor, it.moeda) + '</td>'
+        + '<td data-l="Início" style="padding:8px;white-space:nowrap;color:#92400e">' + _fmtData(it.data_inicio) + '</td>'
         + '<td data-l="Validade" style="padding:8px;color:#92400e">' + _fmtData(it.data_validade) + '</td>'
         + '<td data-l="Alerta" style="padding:8px;color:#92400e">' + (it.alerta_dias || 60) + 'd'
         +   (entraTxt ? '<div style="font-size:10px;font-weight:700;white-space:nowrap">' + entraTxt + '</div>' : '') + '</td>'
@@ -19892,8 +20109,8 @@ window.FinanceiroAeronavePage = (function() {
     }).join("");
 
     return '<div class="finTblWrap"><table class="finTbl" style="width:100%;border-collapse:collapse;font-size:13px;color:' + TXT + '"><thead><tr style="border-bottom:2px solid ' + LINEC + ';text-align:left;color:' + MUT + '">'
-      + '<th style="padding:8px">Item</th><th style="padding:8px;text-align:right">Valor</th><th style="padding:8px">Validade</th><th style="padding:8px">Alerta</th><th style="padding:8px">Status</th><th style="padding:8px;text-align:right">Ações</th>'
-      + '</tr></thead><tbody>' + (rows + rowsPrev || '<tr><td colspan="6" style="padding:16px;text-align:center;color:' + MUT + '">Nenhum item anual.</td></tr>') + '</tbody></table></div>';
+      + '<th style="padding:8px">Item</th><th style="padding:8px;text-align:right">Valor</th><th style="padding:8px">Início</th><th style="padding:8px">Validade</th><th style="padding:8px">Alerta</th><th style="padding:8px">Status</th><th style="padding:8px;text-align:right">Ações</th>'
+      + '</tr></thead><tbody>' + (rows + rowsPrev || '<tr><td colspan="7" style="padding:16px;text-align:center;color:' + MUT + '">Nenhum item anual.</td></tr>') + '</tbody></table></div>';
   }
 
   function _blocoRenovacoes(pendentes) {
@@ -19921,6 +20138,11 @@ window.FinanceiroAeronavePage = (function() {
   }
 
   function _blocoMes(mes, itens) {
+    itens = itens.slice().sort(function(a, b) {
+      var da = String(a.data_lancamento || ((a.mes || mes) + "-01"));
+      var db = String(b.data_lancamento || ((b.mes || mes) + "-01"));
+      return da.localeCompare(db) || String(a.nome || "").localeCompare(String(b.nome || ""));
+    });
     var rows = itens.map(function(it) {
       var badgeOrigem = it.origem === "auto" ? ' <span style="font-size:10px;font-weight:800;color:#1687ff;background:rgba(22,135,255,.12);padding:2px 6px;border-radius:6px;vertical-align:middle">auto</span>' : "";
       var autoAtivo = it.automatico === true;
@@ -19929,6 +20151,7 @@ window.FinanceiroAeronavePage = (function() {
         : "";
       return '<tr style="border-bottom:1px solid ' + LINEC + '">'
         + '<td data-l="Item" style="padding:8px;font-weight:600">' + _esc(it.nome) + badgeOrigem + '</td>'
+        + '<td data-l="Data" style="padding:8px;white-space:nowrap">' + _fmtData(it.data_lancamento || ((it.mes || mes) + "-01")) + '</td>'
         + '<td data-l="Valor" style="padding:8px;text-align:right;white-space:nowrap;font-weight:700">' + _fmtM(it.valor, it.moeda) + '</td>'
         + '<td data-l="Lançamento" class="finAutoCel" style="padding:8px;text-align:center">' + autoBtn + '</td>'
         + _acoesCelula(it)
@@ -19941,7 +20164,7 @@ window.FinanceiroAeronavePage = (function() {
       +   '<span>' + _totaisHtml(t, { tamanho: "13px" }) + '</span>'
       + '</div>'
       + '<div class="finTblWrap"><table class="finTbl" style="width:100%;border-collapse:collapse;font-size:13px;color:' + TXT + '"><thead><tr style="border-bottom:1px solid ' + LINEC + ';text-align:left;color:' + MUT + '">'
-      +   '<th style="padding:8px">Item</th><th style="padding:8px;text-align:right">Valor</th><th style="padding:8px;text-align:center">Lançamento</th><th style="padding:8px;text-align:right">Ações</th>'
+      +   '<th style="padding:8px">Item</th><th style="padding:8px">Data</th><th style="padding:8px;text-align:right">Valor</th><th style="padding:8px;text-align:center">Lançamento</th><th style="padding:8px;text-align:right">Ações</th>'
       + '</tr></thead><tbody>' + rows + '</tbody></table></div>'
       + '</div>';
   }
@@ -20252,12 +20475,26 @@ window.FinanceiroAeronavePage = (function() {
     document.getElementById("finItemId").value = it ? it.id : "";
     document.getElementById("finItemAeroId").value = aeroId;
     document.getElementById("finItemNome").value = it ? it.nome : "";
-    document.getElementById("finItemValor").value = it ? (it.valor || "") : "";
+    document.getElementById("finItemValor").value = it ? _numBR(it.valor) : "";
     document.getElementById("finItemData").value = it ? (it.data_validade || "") : "";
     document.getElementById("finItemAlerta").value = it ? String(it.alerta_dias || 60) : "60";
     document.getElementById("finItemMes").value = it && it.mes ? it.mes : _mesAtual();
+    /* Data do lançamento (mensal): padrão dia 01 do mês de competência; acompanha o mês até o usuário ajustar à mão */
+    var inpLanc = document.getElementById("finItemDataLanc");
+    var mesBase = it && it.mes ? it.mes : _mesAtual();
+    var lancAuto = !it || !it.data_lancamento || it.data_lancamento === (mesBase + "-01");
+    inpLanc.value = it && it.data_lancamento ? it.data_lancamento : (mesBase + "-01");
+    inpLanc.dataset.auto = lancAuto ? "1" : "0";
     document.getElementById("finItemAuto").checked = !!(it && it.automatico);
-    document.getElementById("finItemAno").value = it && it.ano ? String(it.ano) : _anoAtual();
+    var inpAno = document.getElementById("finItemAno");
+    inpAno.value = it && it.ano ? String(it.ano) : _anoAtual();
+    /* Data de início (anual): padrão = validade − 1 ano (sem validade, 01/01 do ano); acompanha a validade até o usuário ajustar à mão */
+    var inpIni = document.getElementById("finItemDataInicio");
+    var anoBase = String(it && it.ano ? it.ano : _anoAtual());
+    var iniPadrao = _inicioPadrao(anoBase, it && it.data_validade);
+    var iniAuto = !it || !it.data_inicio || it.data_inicio === iniPadrao || it.data_inicio === (anoBase + "-01-01");
+    inpIni.value = it && it.data_inicio ? it.data_inicio : iniPadrao;
+    inpIni.dataset.auto = iniAuto ? "1" : "0";
     document.getElementById("finItemAutoAnual").checked = !!(it && it.automatico);
     document.getElementById("finItemDelete").style.display = it ? "" : "none";
 
@@ -20271,12 +20508,14 @@ window.FinanceiroAeronavePage = (function() {
     var id = (document.getElementById("finItemId").value || "").trim();
     var aeroId = (document.getElementById("finItemAeroId").value || "").trim();
     var nome = (document.getElementById("finItemNome").value || "").trim();
-    var valor = Number(document.getElementById("finItemValor").value) || 0;
+    var valor = _parseValor(document.getElementById("finItemValor").value);
     var tipo = _formTipo === "mensal" ? "mensal" : "anual";
     var moeda = _moeda(_formMoeda);
     var data = tipo === "anual" ? (document.getElementById("finItemData").value || "").trim() : "";
+    var dataInicio = tipo === "anual" ? (document.getElementById("finItemDataInicio").value || "").trim() : "";
     var alerta = Number(document.getElementById("finItemAlerta").value) || 60;
     var mes = tipo === "mensal" ? ((document.getElementById("finItemMes").value || "").trim() || _mesAtual()) : "";
+    var dataLanc = tipo === "mensal" ? (document.getElementById("finItemDataLanc").value || "").trim() : "";
     var auto = tipo === "mensal" ? !!document.getElementById("finItemAuto").checked : !!document.getElementById("finItemAutoAnual").checked;
     var ano = tipo === "anual" ? String((document.getElementById("finItemAno").value || "").trim() || _anoAtual()) : "";
 
@@ -20284,6 +20523,14 @@ window.FinanceiroAeronavePage = (function() {
     if (!aeroId) { alert("Aeronave não identificada. Recarregue."); return; }
     if (tipo === "mensal" && !/^\d{4}-\d{2}$/.test(mes)) { alert("Informe o mês de competência."); return; }
     if (tipo === "anual" && !/^\d{4}$/.test(ano)) { alert("Informe o ano de competência."); return; }
+    if (tipo === "anual") {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dataInicio)) { alert("Informe a data de início."); return; }
+      if (data && dataInicio > data) { alert("A data de início não pode ser posterior à data de validade."); return; }
+    }
+    if (tipo === "mensal") {
+      if (!dataLanc) dataLanc = _dataNoMes(mes, 1) || (mes + "-01");
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dataLanc)) { alert("Informe uma data de lançamento válida."); return; }
+    }
 
     var dados = _ler();
     var reg = dados.find(function(x) { return x.aeronave_id === aeroId; });
@@ -20304,6 +20551,7 @@ window.FinanceiroAeronavePage = (function() {
         alvo.data_validade = data; alvo.alerta_dias = alerta; alvo.atualizado_em = agora;
         if (tipo === "mensal") {
           alvo.mes = mes;
+          alvo.data_lancamento = dataLanc;
           alvo.recorrencia_id = alvo.recorrencia_id || ("rec-" + alvo.id);
           alvo.origem = alvo.origem || "manual";
           alvo.automatico = auto;
@@ -20314,6 +20562,7 @@ window.FinanceiroAeronavePage = (function() {
           }
         } else {
           alvo.ano = ano;
+          alvo.data_inicio = dataInicio;
           alvo.recorrencia_id = alvo.recorrencia_id || ("rec-" + alvo.id);
           alvo.origem = alvo.origem || "manual";
           alvo.automatico = auto;
@@ -20329,10 +20578,10 @@ window.FinanceiroAeronavePage = (function() {
       var novoId = _uuid();
       var novo = { id: novoId, tipo: tipo, nome: nome, valor: valor, moeda: moeda, criado_em: agora, atualizado_em: agora };
       if (tipo === "anual") {
-        novo.data_validade = data; novo.alerta_dias = alerta; novo.ano = ano;
+        novo.data_validade = data; novo.data_inicio = dataInicio; novo.alerta_dias = alerta; novo.ano = ano;
         novo.recorrencia_id = "rec-" + novoId; novo.automatico = auto; novo.origem = "manual"; novo.valor_confirmado = true;
       } else {
-        novo.mes = mes; novo.recorrencia_id = "rec-" + novoId; novo.automatico = auto; novo.origem = "manual";
+        novo.mes = mes; novo.data_lancamento = dataLanc; novo.recorrencia_id = "rec-" + novoId; novo.automatico = auto; novo.origem = "manual";
       }
       reg.itens.push(novo);
     }
@@ -20391,9 +20640,13 @@ window.FinanceiroAeronavePage = (function() {
     document.getElementById("finRenovaInfo").innerHTML =
       '<b style="color:' + TXT + '">' + _esc(it.nome) + '</b> · ' + _esc(reg.aeronave_tail || "")
       + '<br>Validade atual: <b>' + _fmtData(it.data_validade) + '</b> · Valor atual: <b>' + _fmtM(it.valor, it.moeda) + '</b>';
-    document.getElementById("finRenovaValor").value = it.valor || "";
+    document.getElementById("finRenovaValor").value = _numBR(it.valor);
     document.getElementById("finRenovaAno").value = String(Number(it.ano || new Date().getFullYear()) + 1);
-    document.getElementById("finRenovaData").value = _somarAno(it.data_validade, 1) || "";
+    var novaValidade = _somarAno(it.data_validade, 1) || "";
+    document.getElementById("finRenovaData").value = novaValidade;
+    var inpRenIni = document.getElementById("finRenovaInicio");
+    inpRenIni.value = _menosUmAno(novaValidade) || "";
+    inpRenIni.dataset.auto = "1";
     document.getElementById("finRenovaAlerta").value = String(it.alerta_dias || 60);
     document.getElementById("finRenovaModal").classList.add("is-open");
   }
@@ -20401,12 +20654,15 @@ window.FinanceiroAeronavePage = (function() {
   function _renovar() {
     var id = (document.getElementById("finRenovaId").value || "").trim();
     if (!id) return;
-    var valor = Number(document.getElementById("finRenovaValor").value);
+    var valor = _parseValor(document.getElementById("finRenovaValor").value);
     var ano = String((document.getElementById("finRenovaAno").value || "").trim());
     var data = (document.getElementById("finRenovaData").value || "").trim();
+    var dataInicio = (document.getElementById("finRenovaInicio").value || "").trim();
     var alerta = Number(document.getElementById("finRenovaAlerta").value) || 60;
     if (!/^\d{4}$/.test(ano)) { alert("Informe o ano de competência."); return; }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(data)) { alert("Informe a nova data de validade."); return; }
+    if (dataInicio && !/^\d{4}-\d{2}-\d{2}$/.test(dataInicio)) dataInicio = "";
+    if (dataInicio && dataInicio > data) { alert("A data de início não pode ser posterior à data de validade."); return; }
 
     var dados = _ler(), reg = null, it = null;
     dados.some(function(r) {
@@ -20417,11 +20673,12 @@ window.FinanceiroAeronavePage = (function() {
     if (!it || !reg) return;
 
     var agora = new Date().toISOString();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dataInicio)) dataInicio = _menosUmAno(data) || "";
     var rid = it.recorrencia_id || ("rec-" + it.id);
     var novoId = _uuid();
     reg.itens.push({
       id: novoId, tipo: "anual", nome: it.nome, valor: Number(valor) || 0, moeda: _moeda(it.moeda),
-      data_validade: data, alerta_dias: alerta, ano: ano, recorrencia_id: rid,
+      data_inicio: dataInicio, data_validade: data, alerta_dias: alerta, ano: ano, recorrencia_id: rid,
       automatico: true, origem: "manual", valor_confirmado: true,
       criado_em: agora, atualizado_em: agora
     });
@@ -20472,6 +20729,47 @@ window.FinanceiroAeronavePage = (function() {
     if (renovaSave) renovaSave.addEventListener("click", _renovar);
     var del = document.getElementById("finItemDelete");
     if (del) del.addEventListener("click", function() { var id = (document.getElementById("finItemId").value || "").trim(); if (id) _remove(id); });
+    /* "Data de início" (anual) acompanha o ano de competência e "Data do lançamento" (mensal) acompanha
+       o mês enquanto o usuário não editar a data à mão (dataset.auto = "1") */
+    var inpDataIni = document.getElementById("finItemDataInicio");
+    if (inpDataIni) inpDataIni.addEventListener("input", function() { inpDataIni.dataset.auto = "0"; });
+    var inpDataLanc = document.getElementById("finItemDataLanc");
+    if (inpDataLanc) inpDataLanc.addEventListener("input", function() { inpDataLanc.dataset.auto = "0"; });
+    var inpAno = document.getElementById("finItemAno");
+    var inpValidade = document.getElementById("finItemData");
+    if (inpAno) inpAno.addEventListener("input", function() {
+      if (!inpDataIni || inpDataIni.dataset.auto !== "1") return;
+      var ano = String(inpAno.value || "").trim();
+      var val = inpValidade ? String(inpValidade.value || "").trim() : "";
+      /* com validade informada a data de início segue a validade (−1 ano); sem validade, 01/01 do ano */
+      if (_menosUmAno(val)) inpDataIni.value = _menosUmAno(val);
+      else if (/^\d{4}$/.test(ano)) inpDataIni.value = ano + "-01-01";
+    });
+    /* Data de início padrão = validade − 1 ano: acompanha a validade enquanto a data estiver automática */
+    if (inpValidade) ["input", "change"].forEach(function(ev) {
+      inpValidade.addEventListener(ev, function() {
+        if (!inpDataIni || inpDataIni.dataset.auto !== "1") return;
+        var val = String(inpValidade.value || "").trim();
+        if (_menosUmAno(val)) inpDataIni.value = _menosUmAno(val);
+      });
+    });
+    /* Renovação: nova data de início padrão = nova validade − 1 ano (acompanha a validade até ser ajustada) */
+    var renIni = document.getElementById("finRenovaInicio");
+    var renData = document.getElementById("finRenovaData");
+    if (renIni) renIni.addEventListener("input", function() { renIni.dataset.auto = "0"; });
+    if (renData) ["input", "change"].forEach(function(ev) {
+      renData.addEventListener(ev, function() {
+        if (renIni && renIni.dataset.auto === "1") {
+          var v = _menosUmAno(String(renData.value || "").trim());
+          if (v) renIni.value = v;
+        }
+      });
+    });
+    var inpMes = document.getElementById("finItemMes");
+    if (inpMes) inpMes.addEventListener("input", function() {
+      var mes = String(inpMes.value || "").trim();
+      if (inpDataLanc && inpDataLanc.dataset.auto === "1" && /^\d{4}-\d{2}$/.test(mes)) inpDataLanc.value = mes + "-01";
+    });
     var tipoBox = document.getElementById("finItemTipo");
     if (tipoBox) tipoBox.addEventListener("click", function(e) {
       var b = e.target.closest("button[data-val]");
@@ -30062,7 +30360,7 @@ Router.init();
   function atualizarCustoCombHora() {
     const g = (id) => document.getElementById(id);
     const consumo = Number(g("acConsumo")?.value) || 0;
-    const precoTanque = Number(g("acTanquePreco")?.value) || 0;
+    const precoTanque = parseNumeroBR(g("acTanquePreco")?.value, "preco");
     const unidade = g("acUnidadeComb")?.value || "L";
     let litrosHora = consumo;
     if (unidade === "LB") {
@@ -30082,12 +30380,15 @@ Router.init();
       }
     }
     /* Valor total no tanque — converte Lb pra L se necessário */
-    const qtdRaw = Number(g("acTanqueQtd")?.value) || 0;
+    const qtdRaw = parseNumeroBR(g("acTanqueQtd")?.value, "qtd");
     const unidTanque = g("acTanqueUnidade")?.value || "L";
     const qtdLitros = unidTanque === "LB" ? (qtdRaw / LB_POR_KG) / DENSIDADE : qtdRaw;
     const tot = g("acTanqueTotal");
     if (tot) tot.textContent = "R$ " + (qtdLitros * precoTanque).toFixed(2).replace(".", ",").replace(/\B(?=(\d{3})+(?!\d))/g, ".");
   }
+  /* openForm() (módulo Aircraft) chama atualizarCustoCombHora ao abrir o modal; sem isso o
+     "Valor total no tanque" e o "Custo de combustível por hora" só eram calculados ao digitar */
+  window.atualizarCustoCombHora = atualizarCustoCombHora;
   ["acConsumo","acTanqueQtd","acTanquePreco","acUnidadeComb","acTanqueUnidade"].forEach(id => {
     const el = document.getElementById(id);
     if (el) {
@@ -32617,6 +32918,17 @@ window.horasAjusteAno = function(aeronave, anoStr) {
     return Number((a?.horas_ajuste_manual || {})[ano]) || 0;
 };
 
+/* Ajuste manual (voos executados não lançados no sistema) da aeronave no ano — quantidade inteira de voos */
+window.voosAjusteAno = function(aeronave, anoStr) {
+    const ano = String(anoStr || window.anoCorrente());
+    let a = aeronave;
+    if (typeof a === "string") {
+        a = (typeof Aircraft !== "undefined" && Aircraft.get) ? Aircraft.get().find(x => String(x.tail).toUpperCase() === a.toUpperCase()) : null;
+    }
+    const v = parseInt((a?.voos_ajuste_manual || {})[ano], 10);
+    return (isNaN(v) || v < 0) ? 0 : v;
+};
+
 /* Formata minutos -> "12h 05min" / "12 h" */
 window._fmtMinutosHoras = function(min) {
     const total = Math.round(Number(min) || 0);
@@ -32667,7 +32979,8 @@ window.posicaoAeronaveInfo = function(tail) {
 
 /* Horas totais e voos executados da aeronave — FONTE ÚNICA.
    Horas totais  = histórico cadastrado (total_hours) + horas dos trechos revisados
-   Voos executados = quantidade de trechos revisados (1 trecho = 1 voo; 4 trechos = 4 voos) */
+   Voos executados = trechos revisados DO ANO CORRENTE (1 trecho = 1 voo; 4 trechos = 4 voos)
+                     + ajuste manual de voos executados do ano (voos_ajuste_manual[ano]) */
 window.horasTotaisAeronave = function(aeronave) {
     let a = aeronave;
     if (typeof a === "string") {
@@ -32676,11 +32989,13 @@ window.horasTotaisAeronave = function(aeronave) {
     }
     a = a || {};
     const tail = a.tail || "";
+    const anoCorr = String(window.anoCorrente());
     const eventos = (typeof Agenda !== "undefined" && Agenda.getEventos) ? Agenda.getEventos() : [];
     let minutosRevisados = 0, trechos = 0, eventosExecutados = 0;
+    let trechosAno = 0, eventosAno = 0;
     (eventos || []).forEach(ev => {
         if (!ev || ev.aeronave_tail !== tail) return;
-        let algum = false;
+        let algum = false, algumAno = false;
         (ev.trechos || []).forEach(tr => {
             if (!tr || !tr.revisao || tr.revisao.status !== "concluido") return;
             const tv = String(tr.revisao.tempo_voo || tr.duracao || "00:00");
@@ -32690,9 +33005,12 @@ window.horasTotaisAeronave = function(aeronave) {
             minutosRevisados += h * 60 + m;
             trechos++;
             algum = true;
+            if (String(tr.data || "").trim().startsWith(anoCorr)) { trechosAno++; algumAno = true; }
         });
         if (algum) eventosExecutados++;
+        if (algumAno) eventosAno++;
     });
+    const voosAjuste = (typeof window.voosAjusteAno === "function") ? window.voosAjusteAno(a, anoCorr) : 0;
     const horasCadastradas = Number(a.total_hours) || Number(a.hours) || 0;
     const minutosCadastrados = Math.round(horasCadastradas * 60);
     const minutosTotal = minutosCadastrados + minutosRevisados;
@@ -32706,9 +33024,14 @@ window.horasTotaisAeronave = function(aeronave) {
         detalhe: window._fmtMinutosHoras(minutosCadastrados) + " cadastradas + " + window._fmtMinutosHoras(minutosRevisados) + " revisadas",
         voos: trechos,
         voosEventos: eventosExecutados,
-        voosTexto: String(trechos),
-        voosDetalhe: trechos + (trechos === 1 ? " trecho executado" : " trechos executados")
-            + " em " + eventosExecutados + (eventosExecutados === 1 ? " voo" : " voos")
+        voosAno: trechosAno,
+        voosAnoEventos: eventosAno,
+        voosAjuste: voosAjuste,
+        voosTexto: String(trechosAno + voosAjuste),
+        voosDetalhe: trechosAno + (trechosAno === 1 ? " trecho executado" : " trechos executados")
+            + (eventosAno ? " em " + eventosAno + (eventosAno === 1 ? " voo" : " voos") : "")
+            + " em " + anoCorr
+            + (voosAjuste > 0 ? " + " + voosAjuste + (voosAjuste === 1 ? " voo" : " voos") + " de ajuste manual" : "")
     };
 };
 
@@ -33843,12 +34166,13 @@ document.addEventListener("DOMContentLoaded", function() {
       </div>
     </div>
   </div>
-  <label class="field" style="margin-bottom:10px"><span>Valor</span><input id="finItemValor" type="number" min="0" step="0.01" placeholder="0,00"></label>
+  <label class="field" style="margin-bottom:10px"><span>Valor</span><input id="finItemValor" type="text" inputmode="decimal" autocomplete="off" placeholder="Ex: 1.234,56"></label>
   <div id="finItemBlocoAnual">
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">
       <label class="field" style="margin:0"><span>Ano de competência</span><input id="finItemAno" type="number" min="2000" max="2100" step="1" placeholder="2026"></label>
-      <label class="field" style="margin:0"><span>Data de validade</span><input id="finItemData" type="date"></label>
+      <label class="field" style="margin:0"><span>Data de início</span><input id="finItemDataInicio" type="date"></label>
     </div>
+    <label class="field" style="margin-bottom:10px"><span>Data de validade</span><input id="finItemData" type="date"></label>
     <label class="field" style="margin-bottom:10px"><span>Alerta (dias antes)</span><select id="finItemAlerta"><option value="30">30 dias</option><option value="60" selected>60 dias</option><option value="90">90 dias</option><option value="120">120 dias</option></select></label>
     <label style="display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);cursor:pointer;margin-bottom:4px">
       <input type="checkbox" id="finItemAutoAnual" style="margin-top:2px">
@@ -33859,7 +34183,10 @@ document.addEventListener("DOMContentLoaded", function() {
     </label>
   </div>
   <div id="finItemBlocoMensal" hidden>
-    <label class="field" style="margin-bottom:10px"><span>Mês de competência</span><input id="finItemMes" type="month"></label>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">
+      <label class="field" style="margin:0"><span>Mês de competência</span><input id="finItemMes" type="month"></label>
+      <label class="field" style="margin:0"><span>Data do lançamento</span><input id="finItemDataLanc" type="date"></label>
+    </div>
     <label style="display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);cursor:pointer;margin-bottom:4px">
       <input type="checkbox" id="finItemAuto" style="margin-top:2px">
       <span style="font-size:12px;line-height:1.45">
@@ -33881,10 +34208,13 @@ document.addEventListener("DOMContentLoaded", function() {
   <input type="hidden" id="finRenovaAeroId">
   <p id="finRenovaInfo" style="margin:0 0 12px;font-size:13px;line-height:1.5;color:var(--muted)"></p>
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">
-    <label class="field" style="margin:0"><span>Novo valor</span><input id="finRenovaValor" type="number" min="0" step="0.01" placeholder="0,00"></label>
+    <label class="field" style="margin:0"><span>Novo valor</span><input id="finRenovaValor" type="text" inputmode="decimal" autocomplete="off" placeholder="Ex: 1.234,56"></label>
     <label class="field" style="margin:0"><span>Ano de competência</span><input id="finRenovaAno" type="number" min="2000" max="2100" step="1"></label>
   </div>
-  <label class="field" style="margin-bottom:10px"><span>Nova data de validade</span><input id="finRenovaData" type="date"></label>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">
+    <label class="field" style="margin:0"><span>Nova data de início</span><input id="finRenovaInicio" type="date"></label>
+    <label class="field" style="margin:0"><span>Nova data de validade</span><input id="finRenovaData" type="date"></label>
+  </div>
   <label class="field" style="margin-bottom:4px"><span>Alerta (dias antes)</span><select id="finRenovaAlerta"><option value="30">30 dias</option><option value="60">60 dias</option><option value="90">90 dias</option><option value="120">120 dias</option></select></label>
   <div class="dialog__actions">
     <button class="btn btn--secondary" data-action="close-modal" data-modal="finRenovaModal">Cancelar</button>
@@ -36667,7 +36997,7 @@ document.addEventListener("change", function(e) {
     inputQtd.dispatchEvent(new Event("input", { bubbles: true }));
     inputPreco.dispatchEvent(new Event("input", { bubbles: true }));
     
-    console.log(`[Tanque] Conversão aplicada: ${de} -> ${para} | Qtd: ${qtdAtual.toFixed(1)} | Preço: ${precoAtual.toFixed(2)}`);
+    console.log(`[Tanque] Conversão aplicada: ${de} -> ${para} | Qtd: ${qtdAtual.toFixed(1)} | Preço: ${inputPreco.value}`);
 });
 
 // Reseta a unidade anterior ao abrir o modal de aeronave
