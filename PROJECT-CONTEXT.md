@@ -310,3 +310,12 @@ O relatório financeiro segue para ajustes posteriores do usuário.
   (via `npx cap copy ios`) com SHA-256 `9c48b828…` (1.824.703 bytes). **Não publicado** — enviar a
   pasta `deploy/` no Netlify quando o usuário autorizar. No Air Locks o ajuste de voos executados
   também está commitado e espelhado (`dbeb8a11…`), ainda não publicado.
+
+### Publicação — Air Polato (21/12/2026 ~16:53, envio manual no Netlify)
+Usuário enviou a pasta `deploy/` pelo Netlify Drop. Verificado `https://www.airpolato.com.br/`:
+HTTP 200, 1.824.703 bytes, SHA-256 `9c48b828…` **idêntico** ao `deploy/index.html` local (diff vazio).
+Marcadores no arquivo publicado: `Ajuste Manual (voos executados)` 1, `voos_ajuste_manual` 6,
+`Vencimento CVA` 3, `trechoTravado` 6, `finItemDataInicio` 4; `FaturaCartao` 0, `Air Locks` 0,
+`Air Polato` 13. Inclui a sincronização sem fatura, os ajustes exclusivos do Dashboard (CVA em data,
+Horas disponíveis só as horas) e o ajuste manual de Voos executados.
+**Air Locks ainda não publicado** nesta rodada — usuário vai fazer mais ajustes antes do envio.
