@@ -240,3 +240,73 @@ foi incluído no Air Polato** — confirmado: 0 ocorrências de `FaturaCartao`/`
 - **Publicado em 17/12/2026 ~12:36** — usuário enviou a pasta `deploy/` no Netlify; verificado em
   `https://www.airpolato.com.br`: arquivo idêntico ao `deploy/index.html` (1.803.281 bytes), com
   `removidosManuais`, sem `FaturaCartao`, 11× "Air Polato" / 0× "Air Locks".
+
+## Sincronização com o Air Locks + ajustes exclusivos do Dashboard + ajuste de voos executados (21/12/2026)
+
+Pedido do usuário: levar para o Air Polato o que estava pendente do Air Locks (**sem a fatura do
+cartão**), incluindo o ajuste de "Voos executados" do Dashboard (que também vai para o Air Locks), e
+aplicar **somente no Air Polato** dois ajustes no Dashboard: Vencimento CVA mostrando a data (em vez
+dos dias) e Horas disponíveis mostrando apenas as horas disponíveis. Decisões confirmadas:
+`sincronizacao = todos_sem_fatura`; `voos_calculo = ano_mais_ajuste` (trechos revisados do ano
+corrente + ajuste manual do ano, zerando na virada do ano); `ajuste = quantidade de voos` (inteiro).
+O relatório financeiro segue para ajustes posteriores do usuário.
+
+### Sincronizado do Air Locks (patches aplicados limpos sobre o master deste fork)
+- `62c25f2` — **Editar aeronave**: exibe "Quantidade no tanque" e lê quantidade/preço em pt-BR
+  (`parseNumeroBR`, `acTanqueQtd` preenchido, preço preservado sem alteração, custo/hora).
+- `3310ca6` — **Agenda → Editar voo**: reordenar trechos (↑/↓ mantendo data/hora na posição),
+  inserir trecho no meio (+), travas em trechos revisados/continuação e aviso de rota.
+- `c144c02` + `7da6d12` — **Financeiro → Aeronave**: data de início nos anuais (padrão validade − 1
+  ano; sem validade, 01/01 do ano), data do lançamento nos mensais (padrão dia 01; recorrência repete
+  o dia com trava no último dia do mês; renovação = nova validade − 1 ano), migração de legados e
+  campos de valor aceitando pt-BR (`1.234,56`) e en-US (`1,234.56`) para R$ e US$, exibição pt-BR.
+- `03063a4` — **Dashboard / Editar aeronave**: "Voos executados" do ano + **ajuste manual de voos
+  executados** (ver abaixo; é o mesmo código do Air Locks).
+- **NÃO sincronizado** (permanece exclusivo do Air Locks): fatura do cartão v2 (`680882d`). Neste
+  arquivo: `FaturaCartao` 0, `finTripFaturaBtn` 0, `Air Locks` 0, `Air Polato` 13. Após a
+  sincronização: `parseNumeroBR` 7, `trechoTravado` 6, `finItemDataInicio` 4, `acVoosAjuste` 4,
+  `voosAjusteAno` 2, `voos_ajuste_manual` 6, `_menosUmAno` 9.
+
+### Exclusivo do Air Polato — Dashboard desktop (`Aircraft.cardHTML`)
+- **Vencimento CVA**: em vez de "X dias"/"Vencido há Xd", mostra a **data do vencimento**
+  (`dd/mm/aaaa`, ex.: `10/10/2027`), derivada de `_al.cva.data`. As cores continuam indicando o
+  status: vermelho (`var(--red)`, negrito) se vencido, amarelo (`var(--yellow)`, negrito) se dentro
+  de `aviso_dias` (padrão 30), normal (`var(--text)`) caso contrário. O `title` (tooltip) mantém os
+  dias: "Vence em N dias" / "Vence hoje" / "Vencido há Xd". Sem CVA/alerta → `—` como antes. No
+  card do **Início mobile** já aparecia a data (inalterado). No Air Locks continua mostrando dias.
+- **Horas disponíveis**: passa a mostrar **somente as horas disponíveis** (`Math.round(_rest) + "h"`,
+  ex.: `70h`, `15h`, `-10h`), sem o " / limiteh" quando OK. Cores mantidas: vermelho se `<= 0`,
+  amarelo se `<= aviso_horas` (padrão 20), normal nos demais. No Início mobile já era assim. No Air
+  Locks continua `"Xh / limiteh"` quando OK.
+
+### "Voos executados" com ajuste manual (mesmo código do Air Locks)
+- Aeronave: novo mapa `voos_ajuste_manual` por ano (`{ "2026": 12 }`, inteiro ≥ 0), separado de
+  `horas_ajuste_manual` (horas). Em **Editar aeronave**: campo `#acVoosAjuste` — **"Ajuste Manual
+  (voos executados)"** — logo após o "Ajuste Manual" (horas); `openForm` preenche com o valor do ano
+  corrente; `submitForm` grava `voos_ajuste_manual[ano]` (edição preserva outros anos; cadastro cria
+  o mapa; só dígitos).
+- `window.voosAjusteAno(aeronave, ano)` e `window.horasTotaisAeronave`: além dos totais históricos
+  (`voos`, `voosEventos`), calcula `trechosAno`/`eventosAno` dos trechos revisados com `tr.data` no
+  ano corrente (`window.anoCorrente()`) e retorna `voosAno`, `voosAnoEventos`, `voosAjuste`,
+  `voosTexto = String(trechosAno + voosAjuste)` e `voosDetalhe` (ex.: "3 trechos executados em 2 voos
+  em 2026 + 12 voos de ajuste manual"). Horas e totais não mudam. Vale para o card do Dashboard
+  desktop e o card do Início mobile (mesma fonte); a página **Voos Executados** não muda (lista/conta
+  os voos reais).
+- Na virada do ano o contador zera (0 trechos do novo ano + 0 de ajuste), conforme pedido.
+
+### Validação (Playwright, 0 pageerrors, 0 FAILS em todos)
+- Air Polato — portados: `/tmp/dvtest2/ap/test_aero_tanque.py` **12 PASS**,
+  `test_aero_tanque2.py` **7 PASS**, `test_agenda_trechos.py` **39 PASS**,
+  `test_fin_aero_datas2.py` **55 PASS**; `/tmp/dvtest2/test_voos_ajuste.py` (AP) **22 PASS**.
+- Air Polato — exclusivos do Dashboard: `/tmp/dvtest2/test_dash_alertas.py` **11 PASS** (CVA em
+  data para 100 dias à frente / 10 dias / vencido há 5 dias com cores text/amarelo/vermelho e
+  tooltips "Vence em 100 dias" / "Vence em 10 dias" / "Vencido há 5d"; Horas disponíveis `70h`
+  (text), `15h` (amarelo), `-10h` (vermelho), sem "/ limite").
+- Air Locks — exclusivos NÃO aplicados: rodando o mesmo teste no modo AL, o Dashboard continua com
+  "100 dias"/"10 dias"/"Vencido há 5d" e "70h / 100h". Regressão no Air Locks após o campo novo:
+  `test_aero_tanque.py` 12 PASS, `test_aero_tanque2.py` 7 PASS; `test_voos_ajuste.py` 22 PASS na AL.
+- `node --check`: 28/28 blocos sem falhas neste fork. Arquivos espelhados: `teste-cache.html`,
+  `deploy/index.html`, `capacitor-app/www/index.html` e `capacitor-app/ios/App/App/public/index.html`
+  (via `npx cap copy ios`) com SHA-256 `9c48b828…` (1.824.703 bytes). **Não publicado** — enviar a
+  pasta `deploy/` no Netlify quando o usuário autorizar. No Air Locks o ajuste de voos executados
+  também está commitado e espelhado (`dbeb8a11…`), ainda não publicado.
