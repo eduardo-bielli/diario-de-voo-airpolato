@@ -5293,6 +5293,18 @@ body.is-booting .app {
   <div id="acHistoricoBox" style="display:none;margin-top:10px;max-height:220px;overflow-y:auto;border:1px solid var(--line);border-radius:8px;background:var(--bg)"></div>
 </div>
 
+<div class="settings-section" id="acPneusSection">
+  <h3>Troca de Pneus</h3>
+  <div class="formgrid">
+    <label class="field"><span>Data última troca</span><input id="acPneusData" type="date"></label>
+    <label class="field"><span>Pousos</span><input id="acPneusPousos" type="number" min="0" step="1" placeholder="Ex: 1200"></label>
+    <label class="field"><span>Valor da troca (R$)</span><input id="acPneusValor" type="text" inputmode="decimal" placeholder="Ex: 12.000,00"></label>
+    <label class="field"><span>Pousos (novo)</span><input id="acPneusPousosNovo" type="text" readonly title="Pousos informados + trechos revisados desde a última troca + ajuste manual" style="opacity:.85;cursor:not-allowed"></label>
+    <label class="field"><span>Ajuste manual de pousos</span><input id="acPneusAjuste" type="number" min="0" step="1" placeholder="0"></label>
+  </div>
+  <p class="hint" style="margin-top:10px">Pousos (novo) = Pousos informados + trechos revisados desde a data da última troca (inclusive) + ajuste manual. Ao salvar uma nova Data última troca, o ajuste manual é zerado.</p>
+</div>
+
 <div class="settings-section">
   <h3>Aparência</h3>
   <div class="formgrid">
@@ -9104,12 +9116,28 @@ const Aircraft = (() => {
             }
           }
           
+          var _pneus = (typeof window.pousosPneusInfo === "function") ? window.pousosPneusInfo(a) : null;
+          var _pData = _pneus ? _pneus.dataTxt : "—";
+          var _pBase = _pneus ? _pneus.pousosBaseTxt : "—";
+          var _pValor = _pneus ? _pneus.valorTxt : "—";
+          var _pNovo = _pneus ? _pneus.pousosNovoTxt : "—";
+          var _pDetalhe = _pneus ? _pneus.detalhe : "";
+          var _pNovoCor = (_pneus && _pneus.configurado) ? "var(--accent)" : "var(--muted)";
           return '<dl class="aircraft-card__costs" style="grid-template-columns:1fr 1fr;margin-top:8px">'
             + '<div><dt>Manutenção do ciclo</dt><dd id="'+manutId+'">Carregando...</dd></div>'
             + '<div><dt>Preço médio comb.</dt><dd>'+esc(precoCombTxt)+'</dd></div>'
             + '<div style="margin-top:10px"><dt>Vencimento CVA</dt><dd style="'+_cvaCls+'" title="'+esc(_cvaTitulo)+'">'+esc(_cvaTxt)+'</dd></div>'
             + '<div style="margin-top:10px"><dt>Horas disponíveis</dt><dd style="'+_horasCls+'">'+esc(_horasTxt)+'</dd></div>'
-            + '</dl>';
+            + '</dl>'
+            + '<div data-pneus-block style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line)">'
+            +   '<div style="font-size:9px;font-weight:800;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:8px">Troca de Pneus</div>'
+            +   '<dl class="aircraft-card__costs" style="grid-template-columns:1fr 1fr;margin-top:0;padding-top:0;border-top:0">'
+            +     '<div><dt>Data última troca</dt><dd data-pneus-data>'+esc(_pData)+'</dd></div>'
+            +     '<div><dt>Pousos</dt><dd data-pneus-base>'+esc(_pBase)+'</dd></div>'
+            +     '<div><dt>Valor</dt><dd data-pneus-valor>'+esc(_pValor)+'</dd></div>'
+            +     '<div><dt>Pousos (novo)</dt><dd data-pneus-novo style="color:'+_pNovoCor+'" title="'+esc(_pDetalhe)+'">'+esc(_pNovo)+'</dd></div>'
+            +   '</dl>'
+            + '</div>';
         })()
       + '</div></article>';
   }
@@ -9181,6 +9209,22 @@ const Aircraft = (() => {
     }
   }
 
+  function _atualizarPneusForm() {
+    const g = (id) => document.getElementById(id);
+    const out = g("acPneusPousosNovo");
+    if (!out) return;
+    const sBase = String((g("acPneusPousos")?.value) || "").trim();
+    const sAj = String((g("acPneusAjuste")?.value) || "").trim();
+    const tmp = {
+      tail: String((g("acTail")?.value) || "").trim(),
+      pneus_data_ultima_troca: String((g("acPneusData")?.value) || "").trim(),
+      pneus_pousos_base: sBase === "" ? null : Number(sBase),
+      pneus_ajuste_pousos: sAj === "" ? null : Number(sAj)
+    };
+    const info = (typeof window.pousosPneusInfo === "function") ? window.pousosPneusInfo(tmp) : null;
+    out.value = info ? info.pousosNovoTxt : "—";
+    out.title = info ? info.detalhe : "";
+  }
   function openForm(ac = null) {
     editingId = ac?.id ?? null;
     window.__aeronaveEmEdicao = ac?.id || null;
@@ -9246,6 +9290,29 @@ const Aircraft = (() => {
     const ccv = document.getElementById("acColorValue");
     if (ccv) ccv.textContent = corInicial.toUpperCase();
     g("acImage").value = "";
+    /* Troca de Pneus */
+    g("acPneusData").value = ac?.pneus_data_ultima_troca || "";
+    g("acPneusPousos").value = (ac?.pneus_pousos_base !== null && ac?.pneus_pousos_base !== undefined) ? ac.pneus_pousos_base : "";
+    g("acPneusValor").value = (ac?.pneus_valor !== null && ac?.pneus_valor !== undefined) ? Number(ac.pneus_valor).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "";
+    g("acPneusAjuste").value = Number(ac?.pneus_ajuste_pousos) > 0 ? ac.pneus_ajuste_pousos : "";
+    window.__pneusDataOriginal = ac?.pneus_data_ultima_troca || "";
+    window.__pneusAjusteOriginal = Math.max(0, parseInt(ac?.pneus_ajuste_pousos, 10) || 0);
+    window.__pneusAjusteAlterado = false;
+    ["acPneusPousos","acPneusValor","acTail"].forEach(function(id) {
+      const el = g(id); if (el) el.oninput = function() { _atualizarPneusForm(); };
+    });
+    const elPneusAj = g("acPneusAjuste");
+    if (elPneusAj) elPneusAj.oninput = function() { window.__pneusAjusteAlterado = true; _atualizarPneusForm(); };
+    const elPneusData = g("acPneusData");
+    if (elPneusData) elPneusData.onchange = function() {
+      const orig = window.__pneusDataOriginal || "";
+      if (orig && String(this.value || "") !== orig) {
+        const aj = g("acPneusAjuste");
+        if (aj) { aj.value = ""; window.__pneusAjusteAlterado = false; }
+      }
+      _atualizarPneusForm();
+    };
+    _atualizarPneusForm();
     /* Botão Arquivar: só aparece editando aeronave existente */
     const btnArq = g("aircraftArchiveBtn");
     if (btnArq) {
@@ -9307,6 +9374,30 @@ const Aircraft = (() => {
             base[ano] = (isNaN(v) || v < 0) ? 0 : v;
             return base;
         })(),
+        pneus_data_ultima_troca: (function() {
+            const v = String((g("acPneusData")?.value) || "").trim();
+            return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null;
+        })(),
+        pneus_pousos_base: (function() {
+            const s = String((g("acPneusPousos")?.value) || "").trim();
+            if (!s) return null;
+            const n = parseInt(s, 10);
+            return (isNaN(n) || n < 0) ? null : n;
+        })(),
+        pneus_valor: (function() {
+            const s = String((g("acPneusValor")?.value) || "").trim();
+            if (!s) return null;
+            const n = parseNumeroBR(s, "preco");
+            return (isNaN(n) || n <= 0) ? null : +n.toFixed(2);
+        })(),
+        pneus_ajuste_pousos: (function() {
+            const novaData = (function() { const v = String((g("acPneusData")?.value) || "").trim(); return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : ""; })();
+            const antigaData = list[i].pneus_data_ultima_troca || "";
+            const s = String((g("acPneusAjuste")?.value) || "").trim();
+            let n = parseInt(s, 10); if (isNaN(n) || n < 0) n = 0;
+            if (antigaData && novaData !== antigaData && !window.__pneusAjusteAlterado) n = 0;
+            return n;
+        })(),
 
         status: g("acStatus").value,
         color: g("acColor").value || list[i].color || "#3b82f6",
@@ -9355,6 +9446,27 @@ const Aircraft = (() => {
             const v = parseInt(s, 10);
             const ano = String(window.anoCorrente());
             return { [ano]: (isNaN(v) || v < 0 ? 0 : v) };
+        })(),
+        pneus_data_ultima_troca: (function() {
+            const v = String((g("acPneusData")?.value) || "").trim();
+            return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null;
+        })(),
+        pneus_pousos_base: (function() {
+            const s = String((g("acPneusPousos")?.value) || "").trim();
+            if (!s) return null;
+            const n = parseInt(s, 10);
+            return (isNaN(n) || n < 0) ? null : n;
+        })(),
+        pneus_valor: (function() {
+            const s = String((g("acPneusValor")?.value) || "").trim();
+            if (!s) return null;
+            const n = parseNumeroBR(s, "preco");
+            return (isNaN(n) || n <= 0) ? null : +n.toFixed(2);
+        })(),
+        pneus_ajuste_pousos: (function() {
+            const s = String((g("acPneusAjuste")?.value) || "").trim();
+            const n = parseInt(s, 10);
+            return (isNaN(n) || n < 0) ? 0 : n;
         })(),
 
         status: g("acStatus").value, image: img||"", color: g("acColor").value || proximaCor(),
@@ -32975,6 +33087,64 @@ window.posicaoAeronaveInfo = function(tail) {
     else if (pos.status === "pendente") { cor = "var(--yellow, #f2c94c)"; titulo = "Aguardando confirmação do piloto"; }
     else if (pos.status === "em-voo") { cor = "var(--accent, #38a8ff)"; titulo = "Em voo"; }
     return { texto: texto || "—", cor, titulo };
+};
+
+/* Troca de Pneus — Pousos (novo) = Pousos informados + trechos revisados desde a última troca (inclusive) + ajuste manual. */
+window.pousosPneusInfo = function(aeronave) {
+    let a = aeronave;
+    if (typeof a === "string") {
+        const lista = (typeof Aircraft !== "undefined" && Aircraft.get) ? Aircraft.get() : [];
+        a = lista.find(x => x && String(x.tail || "").trim().toUpperCase() === a.trim().toUpperCase()) || { tail: aeronave };
+    }
+    a = a || {};
+    const dataRaw = String(a.pneus_data_ultima_troca || "").trim();
+    const dataISO = /^\d{4}-\d{2}-\d{2}/.test(dataRaw) ? dataRaw.slice(0, 10) : "";
+    const temBase = a.pneus_pousos_base !== null && a.pneus_pousos_base !== undefined && a.pneus_pousos_base !== "" && isFinite(Number(a.pneus_pousos_base));
+    const pousosBase = temBase ? Math.max(0, parseInt(a.pneus_pousos_base, 10) || 0) : 0;
+    const temValor = a.pneus_valor !== null && a.pneus_valor !== undefined && a.pneus_valor !== "" && isFinite(Number(a.pneus_valor));
+    const valor = temValor ? Math.max(0, Number(a.pneus_valor) || 0) : 0;
+    const temAjuste = a.pneus_ajuste_pousos !== null && a.pneus_ajuste_pousos !== undefined && a.pneus_ajuste_pousos !== "" && isFinite(Number(a.pneus_ajuste_pousos));
+    const ajuste = temAjuste ? Math.max(0, parseInt(a.pneus_ajuste_pousos, 10) || 0) : 0;
+    const configurado = !!(dataISO || temBase || temValor || temAjuste);
+    const tailAlvo = String(a.tail || "").trim().toUpperCase();
+    let revisados = 0;
+    if (tailAlvo) {
+        let eventos = [];
+        try {
+            if (typeof Agenda !== "undefined" && Agenda.getEventos) eventos = Agenda.getEventos() || [];
+            if (!eventos.length) {
+                const raw = localStorage.getItem("dv.agenda.v1");
+                if (raw) eventos = JSON.parse(raw) || [];
+            }
+        } catch(e) { eventos = []; }
+        (eventos || []).forEach(ev => {
+            if (!ev || String(ev.aeronave_tail || "").trim().toUpperCase() !== tailAlvo) return;
+            (ev.trechos || []).forEach(tr => {
+                if (!tr || !tr.revisao || tr.revisao.status !== "concluido") return;
+                if (dataISO) {
+                    const d = String(tr.data || "").trim().slice(0, 10);
+                    if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || d < dataISO) return;
+                }
+                revisados++;
+            });
+        });
+    }
+    const fmtInt = (n) => (Number(n) || 0).toLocaleString("pt-BR");
+    const pousosNovo = pousosBase + revisados + ajuste;
+    return {
+        configurado: configurado,
+        dataISO: dataISO,
+        dataTxt: dataISO ? dataISO.split("-").reverse().join("/") : "—",
+        pousosBase: pousosBase,
+        pousosBaseTxt: temBase ? fmtInt(pousosBase) : "—",
+        valor: valor,
+        valorTxt: temValor ? Fmt.money(valor) : "—",
+        ajuste: ajuste,
+        revisados: revisados,
+        pousosNovo: pousosNovo,
+        pousosNovoTxt: configurado ? fmtInt(pousosNovo) : "—",
+        detalhe: "Pousos informados: " + (temBase ? fmtInt(pousosBase) : "—") + " + trechos revisados desde a última troca: " + revisados + " + ajuste manual: " + ajuste + " = " + fmtInt(pousosNovo)
+    };
 };
 
 /* Horas totais e voos executados da aeronave — FONTE ÚNICA.
