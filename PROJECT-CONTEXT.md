@@ -371,3 +371,24 @@ formulário**; ao salvar uma **nova Data última troca o ajuste manual é zerado
   `test_agenda_trechos.py` 39, `test_fin_aero_datas2.py` 55 — todos PASS; `node --check` 28/28.
   **Não publicado** (Air Polato continua na versão publicada anterior até envio manual do deploy);
   Air Locks intocado neste ajuste.
+
+### Correção — Troca de Pneus: campo "Pousos" é apenas referência, não soma em Pousos (novo) (22/12/2026, Air Polato)
+
+Esclarecimento do usuário: o valor informado em **Pousos** é um valor **fixo de referência** (ex.:
+odômetro/registro da troca) e **não soma** com **Pousos (novo)**.
+
+- **`window.pousosPneusInfo`**: `pousosNovo = revisados + ajuste` (removido `pousosBase` da soma).
+  `pousosBase` continua retornado/apresentado como referência (`pousosBaseTxt`), assim como
+  `dataTxt` e `valorTxt`. O tooltip (`detalhe`) agora mostra "Pousos (referência): X · trechos
+  revisados desde a última troca: N + ajuste manual: M = Pousos (novo): Z". A contagem de trechos
+  revisados continua sendo desde `pneus_data_ultima_troca` inclusive (1 trecho concluído = 1 pouso).
+- **Hint do formulário**: atualizado para "Pousos é apenas um valor de referência (não soma no novo).
+  Pousos (novo) = trechos revisados desde a data da última troca (inclusive) + ajuste manual. Ao
+  salvar uma nova Data última troca, o ajuste manual é zerado." O campo `Pousos` continua editável
+  (valor fixo/referência), `Pousos (novo)` continua readonly e calculado ao vivo; alterar `Pousos`
+  não altera o preview.
+- **Validação**: `/tmp/dvtest2/ap/test_pneus_airpolato.py` **20 PASS** — base 1.200 exibida como
+  referência; 3 trechos revisados >= 10/12 + ajuste 3 = **Pousos (novo) 6**; alterar Pousos para
+  1300 mantém novo 6; ajuste 5 → novo 8; nova data 11/12 zera ajuste e mostra novo 2 (2 revisados);
+  ajuste 4 → novo 6; nova data 09/12 + ajuste 7 → novo 11 (4 revisados + 7). `node --check` 28/28.
+  **Não publicado**; Air Locks intocado.
