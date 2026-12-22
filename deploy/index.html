@@ -5302,7 +5302,7 @@ body.is-booting .app {
     <label class="field"><span>Pousos (novo)</span><input id="acPneusPousosNovo" type="text" readonly title="Pousos informados + trechos revisados desde a última troca + ajuste manual" style="opacity:.85;cursor:not-allowed"></label>
     <label class="field"><span>Ajuste manual de pousos</span><input id="acPneusAjuste" type="number" min="0" step="1" placeholder="0"></label>
   </div>
-  <p class="hint" style="margin-top:10px">Pousos (novo) = Pousos informados + trechos revisados desde a data da última troca (inclusive) + ajuste manual. Ao salvar uma nova Data última troca, o ajuste manual é zerado.</p>
+  <p class="hint" style="margin-top:10px">Pousos é apenas um valor de referência (não soma no novo). Pousos (novo) = trechos revisados desde a data da última troca (inclusive) + ajuste manual. Ao salvar uma nova Data última troca, o ajuste manual é zerado.</p>
 </div>
 
 <div class="settings-section">
@@ -33089,7 +33089,8 @@ window.posicaoAeronaveInfo = function(tail) {
     return { texto: texto || "—", cor, titulo };
 };
 
-/* Troca de Pneus — Pousos (novo) = Pousos informados + trechos revisados desde a última troca (inclusive) + ajuste manual. */
+/* Troca de Pneus — Pousos (novo) = trechos revisados desde a última troca (inclusive) + ajuste manual.
+   O campo "Pousos" é um valor fixo apenas de referência e NÃO entra na soma. */
 window.pousosPneusInfo = function(aeronave) {
     let a = aeronave;
     if (typeof a === "string") {
@@ -33130,7 +33131,7 @@ window.pousosPneusInfo = function(aeronave) {
         });
     }
     const fmtInt = (n) => (Number(n) || 0).toLocaleString("pt-BR");
-    const pousosNovo = pousosBase + revisados + ajuste;
+    const pousosNovo = revisados + ajuste;
     return {
         configurado: configurado,
         dataISO: dataISO,
@@ -33143,7 +33144,7 @@ window.pousosPneusInfo = function(aeronave) {
         revisados: revisados,
         pousosNovo: pousosNovo,
         pousosNovoTxt: configurado ? fmtInt(pousosNovo) : "—",
-        detalhe: "Pousos informados: " + (temBase ? fmtInt(pousosBase) : "—") + " + trechos revisados desde a última troca: " + revisados + " + ajuste manual: " + ajuste + " = " + fmtInt(pousosNovo)
+        detalhe: "Pousos (referência): " + (temBase ? fmtInt(pousosBase) : "—") + " · trechos revisados desde a última troca: " + revisados + " + ajuste manual: " + ajuste + " = Pousos (novo): " + fmtInt(pousosNovo)
     };
 };
 
