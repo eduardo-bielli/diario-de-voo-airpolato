@@ -319,3 +319,55 @@ Marcadores no arquivo publicado: `Ajuste Manual (voos executados)` 1, `voos_ajus
 `Air Polato` 13. Inclui a sincronização sem fatura, os ajustes exclusivos do Dashboard (CVA em data,
 Horas disponíveis só as horas) e o ajuste manual de Voos executados.
 **Air Locks ainda não publicado** nesta rodada — usuário vai fazer mais ajustes antes do envio.
+
+### Ajuste exclusivo Air Polato — Troca de Pneus no Dashboard e em Editar aeronave (22/12/2026)
+
+Pedido do usuário (somente Air Polato): no Dashboard, abaixo de **Vencimento CVA / Horas disponíveis**,
+incluir uma linha divisória e o bloco **Troca de Pneus** com Data última troca, Pousos, Valor (R$) e
+Pousos (novo). Cadastro em **Aeronaves → Editar aeronave**, antes de **Aparência**. Confirmações do
+usuário: Pousos (novo) = **Pousos (base cadastrada) + trechos revisados desde a última troca
+(inclusive a data) + ajuste manual**; **1 trecho revisado = 1 pouso**; ajuste manual via **campo no
+formulário**; ao salvar uma **nova Data última troca o ajuste manual é zerado**.
+
+- **Dados na aeronave (`dv.aircraft.v3`)**: novos campos opcionais
+  `pneus_data_ultima_troca` (ISO `YYYY-MM-DD` ou `null`), `pneus_pousos_base` (inteiro ou `null`),
+  `pneus_valor` (número em R$ ou `null`) e `pneus_ajuste_pousos` (inteiro ≥ 0, padrão 0). São
+  preservados no `persist()` e sincronizados junto com a aeronave (mesmo objeto/store).
+- **Helper global `window.pousosPneusInfo(aeronave)`** (em `teste-cache.html`, junto às funções de
+  horas/voos): conta trechos com `revisao.status === "concluido"` da aeronave (tail normalizado
+  trim/uppercase) cujo `tr.data` (YYYY-MM-DD) seja **>=** `pneus_data_ultima_troca`; se não houver
+  data cadastrada, conta todos os revisados. `pousosNovo = pneus_pousos_base + revisados + pneus_ajuste_pousos`.
+  Retorna `configurado, dataISO, dataTxt (dd/mm/aaaa ou —), pousosBase, pousosBaseTxt,
+  valorTxt (Fmt.money ou —), ajuste, revisados, pousosNovo, pousosNovoTxt (— se nada cadastrado),
+  detalhe` (detalhe usado no `title`). Sem dados cadastrados → `configurado=false` e textos `—`.
+- **Dashboard (`cardHTML`)**: após o `<dl class="aircraft-card__costs">` (Manutenção do ciclo, Preço
+  médio comb., Vencimento CVA, Horas disponíveis), novo bloco `[data-pneus-block]` com
+  `border-top:1px solid var(--line); margin-top:12px; padding-top:12px` (mesma linha divisória do
+  topo do bloco de custos), título **Troca de Pneus** (maiúsculas discretas) e grid 2 colunas:
+  - Data última troca (`[data-pneus-data]`) | Pousos (`[data-pneus-base]`)
+  - Valor (`[data-pneus-valor]`, `R$ ...`) | Pousos (novo) (`[data-pneus-novo]`, cor `var(--accent)`
+    quando configurado, `var(--muted)` com `—` quando vazio; `title` com o detalhe base + revisados + ajuste).
+- **Editar aeronave (`aircraftModal`)**: nova `<div class="settings-section" id="acPneusSection">`
+  **antes de Aparência** com h3 **Troca de Pneus** e campos: `acPneusData` (date, Data última troca),
+  `acPneusPousos` (number, Pousos), `acPneusValor` (text decimal, Valor da troca (R$), aceita
+  `12.000,50` via `parseNumeroBR("preco")`), `acPneusPousosNovo` (readonly, Pousos (novo) calculado
+  ao vivo) e `acPneusAjuste` (number, Ajuste manual de pousos). Hint explica a fórmula e que nova data
+  zera o ajuste. `openForm` preenche os campos, guarda `__pneusDataOriginal`/`__pneusAjusteOriginal`,
+  liga `_atualizarPneusForm` (preview ao vivo ao mudar data/pousos/ajuste/tail) e ao mudar a data
+  para diferente de uma data já cadastrada limpa o campo Ajuste manual e marca como não alterado.
+  `submitForm` (edição e criação) salva os 4 campos; na edição, se a data mudou e o usuário não
+  digitou um novo ajuste (`__pneusAjusteAlterado=false`), grava `pneus_ajuste_pousos = 0`; se
+  digitou um novo ajuste depois da nova data, salva o novo valor. Salvar sem mudar a data mantém o
+  ajuste.
+- **Validação (0 pageerrors, 0 FAILS)**: novo `/tmp/dvtest2/ap/test_pneus_airpolato.py` **20 PASS**:
+  Dashboard PS-LKS com base 1.200, valor R$ 12.500,50, data 10/12/2026, 3 trechos revisados desde
+  10/12 (ignora 09/12, pendente 12/12 e PS-STA) + ajuste 3 = **Pousos (novo) 1.206**; PS-STA sem
+  cadastro mostra `—`; linha divisória 1px solid + margens/padding conferidos; bloco vem após
+  Vencimento CVA/Horas disponíveis; seção antes de Aparência com os 5 campos; preenchimento
+  (12.500,50/1.206/3); preview ao vivo (1300→1306; ajuste 5→1208); mudar data para 11/12 zera ajuste
+  e recalcula 1.202 (2 revisados >=11/12), salva ajuste 0 e Dashboard atualiza; salvar sem mudar data
+  mantém ajuste 4; mudar data para 09/12 e digitar ajuste 7 salva 7 e mostra 1.211 (4 revisados + 7).
+  Regressões Air Polato: `test_aero_tanque.py` 12, `test_aero_tanque2.py` 7,
+  `test_agenda_trechos.py` 39, `test_fin_aero_datas2.py` 55 — todos PASS; `node --check` 28/28.
+  **Não publicado** (Air Polato continua na versão publicada anterior até envio manual do deploy);
+  Air Locks intocado neste ajuste.
